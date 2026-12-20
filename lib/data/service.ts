@@ -1,6 +1,6 @@
 import 'server-only';
 import { getServerSupabase, reportSupabaseFailure } from '@/lib/supabase/server';
-import { Project, Asset, AccessLink, Comment, Approval, StudioNotification, ProjectStatus } from '@/lib/supabase/database.types';
+import { Project, Asset, AssetSection, AccessLink, Comment, Approval, StudioNotification, ProjectStatus } from '@/lib/supabase/database.types';
 import bcrypt from 'bcryptjs';
 import { sealLinkPassword, sealIfNeeded, isSealedLinkPassword, revealLinkPassword } from '@/lib/auth/link-password-vault';
 import { generateSlug } from '@/lib/utils/slug';
@@ -36,6 +36,8 @@ function getLocalStoreFile(): string {
 interface LocalStore {
   projects: Project[];
   assets: Asset[];
+  /** Missing in stores saved before migration 015. */
+  asset_sections?: AssetSection[];
   access_links: (AccessLink & { project_ids: string[] })[];
   comments: Comment[];
   approvals: Approval[];
@@ -817,6 +819,11 @@ export async function resolveAssetThumbnailUrl(
     return qs ? `${p}?${qs}` : p;
   };
 
+  // Drive files use one stable, cacheable address; signing here would cost a request per file on every page
+  if (asset.id && asset.drive_file_id) {
+    return attachClientSlug(`/api/media/${asset.id}?type=thumbnail`);
+  }
+
   const targetPath = asset.thumbnail_storage_path || (!isDirectWebUrl(asset.thumbnail_url) && !asset.thumbnail_url?.startsWith('/api/') ? asset.thumbnail_url : null);
 
   if (targetPath) {
@@ -1029,6 +1036,23 @@ function linkControlsNeedMigration(input: LinkControlsInput): boolean {
 
 const LINK_CONTROLS_MIGRATION_REQUIRED =
   'MIGRATION_REQUIRED: تاريخ الانتهاء ومنع التحميل يحتاجان تطبيق Migration 014 (access_link_controls) في Supabase أولاً.';
+
+// -------------------------------------------------------------
+// Project sections (migration 015). Without the table a project simply has no sections.
+// -------------------------------------------------------------
+const SECTIONS_MIGRATION_REQUIRED =
+  'MIGRATION_REQUIRED: الأقسام داخل المشروع تحتاج تطبيق Migration 015 (asset_sections) في Supabase أولاً.';
+
+function isMissingSectionsTable(error: { code?: string } | null | undefined): boolean {
+  return error?.code === '42P01' || error?.code === 'PGRST205';
+}
+
+/** Section writes: a missing table asks for the migration, anything else is a failed call. */
+function failSectionWrite(error: { code?: string; message?: string }): never {
+  if (isMissingSectionsTable(error)) throw new Error(SECTIONS_MIGRATION_REQUIRED);
+  failSupabaseCall(error);
+  throw new Error(error.message || 'Section write failed');
+}
 
 // -------------------------------------------------------------
 // Data Access Service (Strict Single Source of Truth)
@@ -1325,7 +1349,8 @@ export const dataService = {
           .from('assets')
           .select('*, approvals(*), comments(*)')
           .eq('project_id', projectId)
-          .order('sort_order', { ascending: true });
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true });
 
         if (forClient) {
           query = query.eq('is_visible', true);
@@ -2251,6 +2276,7 @@ export const dataService = {
     }
     store.projects = store.projects.filter((p) => p.id !== id);
     store.assets = store.assets.filter((a) => a.project_id !== id);
+    store.asset_sections = store.asset_sections?.filter((s) => s.project_id !== id);
     if (assetIds.length > 0) {
       store.comments = store.comments.filter((c) => !assetIds.includes(c.asset_id));
       store.approvals = store.approvals.filter((app) => !assetIds.includes(app.asset_id));
@@ -2369,6 +2395,8 @@ export const dataService = {
           drive_file_id: data.drive_file_id || null,
           drive_folder_id: data.drive_folder_id || null,
           source: data.source || (data.drive_file_id ? 'drive' : (data.storage_path ? 'legacy' : 'demo')),
+          // Sent only when used, so uploads keep working before migration 015
+          ...(data.section_id ? { section_id: data.section_id } : {}),
         };
         if (data.id) {
           payload.id = data.id;
@@ -2417,6 +2445,7 @@ export const dataService = {
       storage_path: data.storage_path || null,
       drive_file_id: data.drive_file_id || null,
       drive_folder_id: data.drive_folder_id || null,
+      section_id: data.section_id || null,
       source: data.source || (data.drive_file_id ? 'drive' : (data.storage_path ? 'legacy' : 'demo')),
       created_at: new Date().toISOString(),
     };
@@ -2544,6 +2573,136 @@ export const dataService = {
     store.assets.sort((a, b) => a.sort_order - b.sort_order);
     saveLocalStore(store);
     return true;
+  },
+
+  // -------------------------------------------------------------
+  // Project Sections
+  // -------------------------------------------------------------
+
+  async getSectionsForProject(projectId: string): Promise<AssetSection[]> {
+    const supabase = getServerSupabase();
+    if (supabase) {
+      if (!isUuid(projectId)) return [];
+      const { data, error } = await supabase
+        .from('asset_sections')
+        .select('*')
+        .eq('project_id', projectId)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true });
+      if (!error) return (data || []) as AssetSection[];
+      if (isMissingSectionsTable(error)) return [];
+      failSupabaseCall(error);
+    }
+
+    return (getLocalStore().asset_sections || [])
+      .filter((s) => s.project_id === projectId)
+      .sort((a, b) => a.sort_order - b.sort_order);
+  },
+
+  async getSectionById(id: string): Promise<AssetSection | null> {
+    const supabase = getServerSupabase();
+    if (supabase) {
+      if (!isUuid(id)) return null;
+      const { data, error } = await supabase.from('asset_sections').select('*').eq('id', id).maybeSingle();
+      if (!error) return (data as AssetSection) || null;
+      if (isMissingSectionsTable(error)) return null;
+      failSupabaseCall(error);
+    }
+    return getLocalStore().asset_sections?.find((s) => s.id === id) || null;
+  },
+
+  /**
+   * Makes sure the project has a section for each title and returns all its sections.
+   * Existing titles are reused, so dropping the same folder again adds to the same sections.
+   */
+  async ensureSections(projectId: string, titles: string[]): Promise<AssetSection[]> {
+    const existing = await this.getSectionsForProject(projectId);
+    const known = new Set(existing.map((s) => s.title));
+    const missing = [...new Set(titles)].filter((t) => !known.has(t));
+    if (missing.length === 0) return existing;
+
+    const lastOrder = existing.reduce((max, s) => Math.max(max, s.sort_order), 0);
+    const rows = missing.map((title, i) => ({ project_id: projectId, title, sort_order: lastOrder + i + 1 }));
+
+    const supabase = getServerSupabase();
+    if (supabase) {
+      const { error } = await supabase.from('asset_sections').insert(rows);
+      if (error) failSectionWrite(error);
+      return this.getSectionsForProject(projectId);
+    }
+
+    const store = getLocalStore();
+    store.asset_sections = [
+      ...(store.asset_sections || []),
+      ...rows.map((r) => ({ ...r, id: crypto.randomUUID(), cover_asset_id: null, created_at: new Date().toISOString() })),
+    ];
+    saveLocalStore(store);
+    return this.getSectionsForProject(projectId);
+  },
+
+  async updateSection(
+    id: string,
+    data: { title?: string; cover_asset_id?: string | null }
+  ): Promise<AssetSection | null> {
+    const supabase = getServerSupabase();
+    if (supabase) {
+      const { data: updated, error } = await supabase
+        .from('asset_sections')
+        .update(data)
+        .eq('id', id)
+        .select('*')
+        .maybeSingle();
+      if (error) failSectionWrite(error);
+      return (updated as AssetSection) || null;
+    }
+
+    const store = getLocalStore();
+    const section = store.asset_sections?.find((s) => s.id === id);
+    if (!section) return null;
+    Object.assign(section, data);
+    saveLocalStore(store);
+    return section;
+  },
+
+  /** Saves the given order. Ids of other projects are ignored. */
+  async reorderSections(projectId: string, orderedIds: string[]): Promise<void> {
+    const supabase = getServerSupabase();
+    if (supabase) {
+      const results = await Promise.all(
+        orderedIds.map((id, i) =>
+          supabase.from('asset_sections').update({ sort_order: i + 1 }).eq('id', id).eq('project_id', projectId)
+        )
+      );
+      const failure = results.find((r) => r.error)?.error;
+      if (failure) failSectionWrite(failure);
+      return;
+    }
+
+    const store = getLocalStore();
+    orderedIds.forEach((id, i) => {
+      const section = store.asset_sections?.find((s) => s.id === id && s.project_id === projectId);
+      if (section) section.sort_order = i + 1;
+    });
+    saveLocalStore(store);
+  },
+
+  /** Deletes the section only: its files stay in the project without a section. */
+  async deleteSection(id: string): Promise<boolean> {
+    const supabase = getServerSupabase();
+    if (supabase) {
+      const { data, error } = await supabase.from('asset_sections').delete().eq('id', id).select('id');
+      if (error) failSectionWrite(error);
+      return (data || []).length > 0;
+    }
+
+    const store = getLocalStore();
+    const before = store.asset_sections?.length || 0;
+    store.asset_sections = (store.asset_sections || []).filter((s) => s.id !== id);
+    for (const asset of store.assets) {
+      if (asset.section_id === id) asset.section_id = null;
+    }
+    saveLocalStore(store);
+    return store.asset_sections.length < before;
   },
 
   // -------------------------------------------------------------

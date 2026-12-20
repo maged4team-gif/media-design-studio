@@ -98,6 +98,17 @@ export type Project = {
 
 export type AssetType = 'video' | 'image' | 'file';
 
+/** An inner card of a project: a titled group of its files (migration 015). */
+export type AssetSection = {
+  id: string;
+  project_id: string;
+  title: string;
+  sort_order: number;
+  /** File whose picture is the card's cover; null = the first one with a picture. */
+  cover_asset_id: string | null;
+  created_at: string;
+};
+
 export type Asset = {
   id: string;
   project_id: string;
@@ -117,6 +128,8 @@ export type Asset = {
   storage_path?: string | null;
   drive_file_id?: string | null;
   drive_folder_id?: string | null;
+  /** Section (inner card) the file belongs to; null = directly in the project. */
+  section_id?: string | null;
   source?: StorageSource;
   created_at: string;
   // Ephemeral signed URL for private storage playback/download

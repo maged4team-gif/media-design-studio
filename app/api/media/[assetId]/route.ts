@@ -67,6 +67,23 @@ export async function GET(req: Request, { params }: RouteProps) {
 
   // 2. Handle Thumbnail Requests strictly: NEVER stream full video file as a thumbnail
   if (isThumbnail) {
+    // Picture taken from the video at upload time: served from here so the browser can cache it
+    if (asset.drive_file_id && asset.thumbnail_storage_path && supabase) {
+      const { data: picture, error } = await supabase.storage
+        .from('media-studio-assets')
+        .download(asset.thumbnail_storage_path);
+      if (picture) {
+        return new Response(picture, {
+          headers: {
+            'Content-Type': 'image/jpeg',
+            'Cache-Control': 'private, max-age=86400',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      console.error('Stored thumbnail is unavailable, using the Drive one:', error?.message);
+    }
+
     // A. Check Google Drive stored assets (Images & Videos)
     if (asset.drive_file_id && (await isDriveConfigured())) {
       // 1. The stored thumbnail link first (no metadata call); it refreshes itself when expired

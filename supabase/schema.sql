@@ -49,6 +49,17 @@ CREATE TABLE IF NOT EXISTS assets (
     CONSTRAINT unique_assets_drive_file_id UNIQUE (drive_file_id)
 );
 
+-- 2b. Asset Sections Table (inner cards of a project, see migration 015)
+CREATE TABLE IF NOT EXISTS asset_sections (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title VARCHAR(150) NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    cover_asset_id UUID REFERENCES assets(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS section_id UUID REFERENCES asset_sections(id) ON DELETE SET NULL;
+
 -- 3. Access Links Table (Private client links: /p/[slug])
 CREATE TABLE IF NOT EXISTS access_links (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -126,6 +137,8 @@ CREATE INDEX IF NOT EXISTS idx_projects_drive_folder_id ON projects(drive_folder
 CREATE INDEX IF NOT EXISTS idx_projects_allow_feedback ON projects(allow_feedback);
 CREATE INDEX IF NOT EXISTS idx_assets_project_id ON assets(project_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_assets_drive_file_id ON assets(drive_file_id);
+CREATE INDEX IF NOT EXISTS idx_asset_sections_project ON asset_sections(project_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_assets_section ON assets(section_id) WHERE section_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_access_links_slug ON access_links(slug);
 CREATE INDEX IF NOT EXISTS idx_comments_asset_id ON comments(asset_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_approvals_asset_id ON approvals(asset_id);
@@ -133,6 +146,7 @@ CREATE INDEX IF NOT EXISTS idx_approvals_asset_id ON approvals(asset_id);
 -- Enable Row Level Security (RLS) on all application tables
 ALTER TABLE projects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE asset_sections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE access_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE access_link_projects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE comments ENABLE ROW LEVEL SECURITY;
@@ -143,6 +157,7 @@ ALTER TABLE google_drive_credentials ENABLE ROW LEVEL SECURITY;
 -- Revoke direct access from public 'anon' and 'authenticated' roles
 REVOKE ALL ON TABLE projects FROM anon, authenticated;
 REVOKE ALL ON TABLE assets FROM anon, authenticated;
+REVOKE ALL ON TABLE asset_sections FROM anon, authenticated;
 REVOKE ALL ON TABLE access_links FROM anon, authenticated;
 REVOKE ALL ON TABLE access_link_projects FROM anon, authenticated;
 REVOKE ALL ON TABLE comments FROM anon, authenticated;

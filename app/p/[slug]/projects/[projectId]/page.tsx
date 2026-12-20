@@ -61,6 +61,7 @@ export default async function ClientProjectPage({ params, searchParams }: PagePr
     const gateQuery = [
       isDirect ? 'direct=true' : null,
       sharedAssetId ? `asset=${encodeURIComponent(sharedAssetId)}` : null,
+      typeof sp.section === 'string' ? `section=${encodeURIComponent(sp.section)}` : null,
     ]
       .filter(Boolean)
       .join('&');
@@ -78,7 +79,13 @@ export default async function ClientProjectPage({ params, searchParams }: PagePr
   }
 
   // 4. Fetch visible assets for this project with client slug context
-  const assets = prepareAssetsForLink(await dataService.getAssetsForProject(projectId, true, slug), link);
+  const [projectAssets, projectSections] = await Promise.all([
+    dataService.getAssetsForProject(projectId, true, slug),
+    dataService.getSectionsForProject(projectId),
+  ]);
+  const assets = prepareAssetsForLink(projectAssets, link);
+  // Sections with nothing visible stay private, title included
+  const sections = projectSections.filter((s) => assets.some((a) => a.section_id === s.id));
 
   return (
     <ProjectDetailView
@@ -87,6 +94,7 @@ export default async function ClientProjectPage({ params, searchParams }: PagePr
       slug={slug}
       project={project}
       initialAssets={assets}
+      sections={sections}
       isDirect={isDirect}
       branding={branding}
       allowDownload={linkAllowsDownload(link)}

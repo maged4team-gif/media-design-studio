@@ -84,6 +84,7 @@ export function restrictAssetDelivery(assets: Asset[], link: AccessLink): Asset[
     ...asset,
     file_url: `/api/media/${asset.id}`,
     storage_path: null,
+    thumbnail_storage_path: null,
     drive_file_id: null,
     drive_folder_id: null,
     playback_url: viewOnly && !getAssetPreviewKind(asset) ? `/api/media/${asset.id}` : asset.playback_url,

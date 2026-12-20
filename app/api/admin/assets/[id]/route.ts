@@ -32,6 +32,18 @@ export async function PATCH(req: Request, { params }: RouteProps) {
       updateData.duration_seconds = body.duration_seconds ? parseInt(body.duration_seconds, 10) : null;
     }
     if (body.is_visible !== undefined) updateData.is_visible = Boolean(body.is_visible);
+    if (body.section_id !== undefined) {
+      if (body.section_id) {
+        const [current, section] = await Promise.all([
+          dataService.getAssetById(id),
+          dataService.getSectionById(String(body.section_id)),
+        ]);
+        if (!current || !section || section.project_id !== current.project_id) {
+          return NextResponse.json({ error: 'القسم المحدد غير موجود في مشروع هذا الملف' }, { status: 400 });
+        }
+      }
+      updateData.section_id = body.section_id || null;
+    }
 
     const asset = await dataService.updateAsset(id, updateData);
     if (!asset) {

@@ -3,9 +3,10 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Project, Asset, ProjectStatus, PROJECT_STATUS_LABELS, PROJECT_STATUS_COLORS } from '@/lib/supabase/database.types';
+import { Project, Asset, AssetSection, ProjectStatus, PROJECT_STATUS_LABELS, PROJECT_STATUS_COLORS } from '@/lib/supabase/database.types';
 import { AdminNavbar } from '@/components/admin/AdminNavbar';
 import { MediaUploader } from '@/components/admin/MediaUploader';
+import { SectionsPanel, type SectionFilter } from '@/components/admin/SectionsPanel';
 import { ErrorBanner } from '@/components/shared/ErrorBanner';
 import { useEscapeKey } from '@/components/shared/useEscapeKey';
 import { formatArabicDate, formatArabicFileCount, formatFileSize, formatSeconds, getAssetTypeLabel } from '@/lib/utils/formatters';
@@ -42,14 +43,24 @@ const COVER_UPLOAD_ERROR = 'تعذر رفع صورة الغلاف إلى الت�
 interface ProjectAssetsManagerProps {
   project: Project;
   initialAssets: Asset[];
+  initialSections?: AssetSection[];
 }
 
 export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
   project: initialProject,
   initialAssets,
+  initialSections = [],
 }) => {
   const [project, setProject] = useState<Project>(initialProject);
   const [assets, setAssets] = useState<Asset[]>(initialAssets);
+  const [sections, setSections] = useState<AssetSection[]>(initialSections);
+  const [sectionFilter, setSectionFilter] = useState<SectionFilter>('all');
+
+  const activeSection = sections.find((s) => s.id === sectionFilter) || null;
+  const visibleAssets =
+    sectionFilter === 'all'
+      ? assets
+      : assets.filter((a) => (sectionFilter === 'none' ? !a.section_id : a.section_id === sectionFilter));
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
   const getAssetThumbnailUrl = (asset: Asset) => {
@@ -208,6 +219,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
         setActionError(data.error || 'تعذر تحديث قائمة الملفات');
       } else if (data.assets) {
         setAssets(data.assets);
+        if (data.sections) setSections(data.sections);
         if (selectedFeedbackAsset) {
           const fresh = data.assets.find((a: Asset) => a.id === selectedFeedbackAsset.id);
           if (fresh) setSelectedFeedbackAsset(fresh);
@@ -293,6 +305,59 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
     }
   };
 
+  // Move a file to another section ('' = no section)
+  const handleChangeSection = async (asset: Asset, sectionId: string) => {
+    const nextId = sectionId || null;
+    if (await patchAsset(asset.id, { section_id: nextId }, 'تعذر نقل الملف إلى القسم')) {
+      setAssets((prev) => prev.map((a) => (a.id === asset.id ? { ...a, section_id: nextId } : a)));
+    }
+  };
+
+  // Use this file's picture as its section's cover
+  const handleSetSectionCover = async (asset: Asset) => {
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/admin/sections/${asset.section_id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cover_asset_id: asset.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || 'تعذر تعيين غلاف القسم');
+        return;
+      }
+      setSections((prev) => prev.map((s) => (s.id === asset.section_id ? { ...s, cover_asset_id: asset.id } : s)));
+    } catch {
+      setActionError(NETWORK_ERROR);
+    }
+  };
+
+  // A project without a cover takes the picture of its first uploaded video
+  const handleFirstFrame = async (picture: Blob) => {
+    if (project.cover_url || coverUrl) return;
+    try {
+      const formData = new FormData();
+      formData.append('file', new File([picture], 'cover.jpg', { type: 'image/jpeg' }));
+      formData.append('projectId', 'covers');
+      const upload = await fetch('/api/admin/upload', { method: 'POST', body: formData });
+      const uploaded = await upload.json().catch(() => ({}));
+      const nextCover = uploaded.storagePath || uploaded.url;
+      if (!upload.ok || !nextCover) return;
+
+      const res = await fetch(`/api/admin/projects/${project.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cover_url: nextCover }),
+      });
+      if (!res.ok) return;
+      setCoverUrl(nextCover);
+      setProject((prev) => ({ ...prev, cover_url: nextCover }));
+    } catch {
+      // The project just stays without a cover, as before
+    }
+  };
+
   // Save Asset Renaming
   const handleSaveAssetTitle = async (assetId: string) => {
     if (!editingAssetTitle.trim()) return;
@@ -307,14 +372,13 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
 
   // Reorder Assets (Move Up / Down)
   const handleMoveAsset = async (index: number, direction: 'up' | 'down') => {
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= assets.length) return;
+    const moved = visibleAssets[index];
+    const neighbour = visibleAssets[direction === 'up' ? index - 1 : index + 1];
+    if (!moved || !neighbour) return;
 
+    // Swapped in the full list: the neighbour on screen may not be next to it there
     const previousAssets = assets;
-    const newAssets = [...assets];
-    const temp = newAssets[index];
-    newAssets[index] = newAssets[targetIndex];
-    newAssets[targetIndex] = temp;
+    const newAssets = assets.map((a) => (a.id === moved.id ? neighbour : a.id === neighbour.id ? moved : a));
 
     setAssets(newAssets);
     setActionError(null);
@@ -465,7 +529,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
               </div>
 
               {/* Cover URL */}
-              <div>
+              <div className="min-w-0">
                 <label htmlFor="project-cover-url" className="block text-xs font-semibold text-white mb-1.5">صورة الغلاف</label>
                 <div className="flex gap-2 items-center">
                   {coverUrl && (
@@ -495,7 +559,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                     value={coverUrl}
                     onChange={(e) => setCoverUrl(e.target.value)}
                     placeholder="https://... أو رفع صورة"
-                    className="flex-1 rounded-xl border border-white/10 bg-studio-surface px-3 py-2 text-xs text-white outline-none focus:border-studio-blue"
+                    className="min-w-0 flex-1 rounded-xl border border-white/10 bg-studio-surface px-3 py-2 text-xs text-white outline-none focus:border-studio-blue"
                   />
                   <label className="relative flex items-center justify-center gap-1.5 cursor-pointer rounded-xl border border-white/10 bg-studio-surface px-3 py-2 text-xs font-semibold text-studio-text-secondary hover:bg-studio-card hover:text-white focus-within:ring-2 focus-within:ring-studio-blue transition shrink-0">
                     <Upload className="h-3.5 w-3.5 text-studio-blue-glow" />
@@ -599,17 +663,43 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
         <div className="mb-8">
           <MediaUploader
             projectId={project.id}
+            existingAssets={assets}
+            targetSection={activeSection}
+            onSectionsChange={setSections}
+            onFirstFrame={handleFirstFrame}
             onUploadSuccess={(newAsset) =>
-              setAssets((prev) => (prev.some((a) => a.id === newAsset.id) ? prev : [...prev, newAsset]))
+              setAssets((prev) =>
+                prev.some((a) => a.id === newAsset.id)
+                  ? prev
+                  : [...prev, newAsset].sort((a, b) => a.sort_order - b.sort_order)
+              )
             }
           />
         </div>
+
+        <SectionsPanel
+          projectId={project.id}
+          sections={sections}
+          assets={assets}
+          active={sectionFilter}
+          onSelect={setSectionFilter}
+          onSectionsChange={setSections}
+          onSectionDeleted={(sectionId) => {
+            setSections((prev) => prev.filter((s) => s.id !== sectionId));
+            setAssets((prev) => prev.map((a) => (a.section_id === sectionId ? { ...a, section_id: null } : a)));
+            setSectionFilter((prev) => (prev === sectionId ? 'all' : prev));
+          }}
+          onError={setActionError}
+          getThumbnailUrl={getAssetThumbnailUrl}
+        />
 
         {/* Assets Management Table / List */}
         <div className="glass-card rounded-2xl border border-white/10 overflow-hidden shadow-xl">
           <div className="border-b border-white/5 bg-studio-surface px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <h3 className="text-sm font-bold text-white">ملفات الوسائط ({assets.length})</h3>
+              <h3 className="text-sm font-bold text-white">
+                {activeSection ? `ملفات قسم «${activeSection.title}»` : 'ملفات الوسائط'} ({visibleAssets.length})
+              </h3>
               <button
                 type="button"
                 onClick={handleRefreshAssets}
@@ -626,9 +716,9 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
             </span>
           </div>
 
-          {assets.length > 0 ? (
+          {visibleAssets.length > 0 ? (
             <div className="divide-y divide-white/5 p-2 sm:p-4 space-y-2">
-              {assets.map((asset, index) => {
+              {visibleAssets.map((asset, index) => {
                 const thumbUrl = getAssetThumbnailUrl(asset);
                 const approvedList = asset.approvals?.filter((a) => a.approved) || [];
                 const commentsCount = asset.comments?.length || 0;
@@ -803,7 +893,40 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                       <div className="h-6 w-px bg-white/10 hidden sm:block" />
 
                       {/* Asset Management Group */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {/* Section */}
+                        {sections.length > 0 && (
+                          <select
+                            value={asset.section_id || ''}
+                            onChange={(e) => handleChangeSection(asset, e.target.value)}
+                            aria-label={`قسم الملف ${asset.title}`}
+                            className="max-w-[140px] rounded-xl border border-white/10 bg-studio-surface px-3 py-1.5 text-xs text-white outline-none hover:border-white/25 transition cursor-pointer"
+                          >
+                            <option value="">بدون قسم</option>
+                            {sections.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {asset.section_id && asset.file_type !== 'file' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetSectionCover(asset)}
+                            aria-pressed={sections.some((s) => s.cover_asset_id === asset.id)}
+                            title="استخدام صورته غلافاً للقسم"
+                            aria-label={`استخدام صورة ${asset.title} غلافاً للقسم`}
+                            className={`rounded-xl border p-2 transition ${
+                              sections.some((s) => s.cover_asset_id === asset.id)
+                                ? 'border-studio-gold/40 bg-studio-gold/15 text-studio-gold'
+                                : 'border-white/10 text-studio-text-muted hover:border-white/25 hover:text-white'
+                            }`}
+                          >
+                            <ImageIcon className="h-4 w-4" />
+                          </button>
+                        )}
+
                         {/* Version Selector */}
                         <select
                           value={asset.version || 'V1'}
@@ -847,7 +970,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => handleMoveAsset(index, 'down')}
-                            disabled={index === assets.length - 1}
+                            disabled={index === visibleAssets.length - 1}
                             className="p-1.5 text-studio-text-muted hover:bg-white/10 hover:text-white transition disabled:opacity-20"
                             title="تحريك لأسفل"
                           >
@@ -872,7 +995,9 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
             </div>
           ) : (
             <div className="p-8 text-center text-xs text-studio-text-muted">
-              لا توجد ملفات مرفوعة في هذا المشروع بعد. استخدم صندوق الرفع أعلاه لإضافة أول ملف.
+              {assets.length > 0
+                ? 'لا توجد ملفات في هذا القسم بعد. ارفعها من الصندوق أعلاه، أو انقل إليه ملفات من الأقسام الأخرى.'
+                : 'لا توجد ملفات مرفوعة في هذا المشروع بعد. استخدم صندوق الرفع أعلاه لإضافة أول ملف.'}
             </div>
           )}
         </div>

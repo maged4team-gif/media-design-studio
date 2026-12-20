@@ -8,6 +8,8 @@ import { getAssetPreviewKind } from '@/lib/link-controls';
 import { useCopyLink } from '@/components/shared/useCopyLink';
 import {
   X,
+  ChevronLeft,
+  ChevronRight,
   Check,
   Download,
   Share2,
@@ -40,6 +42,11 @@ interface MediaLightboxProps {
   allowFeedback?: boolean;
   /** false on view-only links: download controls are not shown. */
   allowDownload?: boolean;
+  /** Place in the list being browsed, e.g. "2 / 7". */
+  position?: string;
+  /** Absent at the ends of the list. */
+  onPrevious?: () => void;
+  onNext?: () => void;
   /** Direct project links keep direct mode in the links they share. */
   isDirect?: boolean;
 }
@@ -59,6 +66,9 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   allowFeedback = true,
   allowDownload = true,
   isDirect = false,
+  position,
+  onPrevious,
+  onNext,
 }) => {
   const { copied: linkCopied, copyLink } = useCopyLink();
   const [commentText, setCommentText] = useState('');
@@ -81,6 +91,13 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
       return () => clearTimeout(timer);
     }
   }, [asset?.id, videoRetryKey, asset?.file_type]);
+
+  // A note being written belongs to the file it was started on
+  useEffect(() => {
+    setCommentText('');
+    setCommentError('');
+    setCurrentVideoTime(0);
+  }, [asset?.id]);
 
   const handleRetryVideo = () => {
     setVideoState('loading');
@@ -306,8 +323,8 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
           )}
 
           {/* Bottom Overlay Action Bar on Media Player */}
-          <div className="w-full flex items-center justify-between gap-2 border-t border-white/5 bg-studio-card/80 px-5 py-3 backdrop-blur-md">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="w-full flex flex-wrap items-center justify-between gap-x-2 gap-y-2.5 border-t border-white/5 bg-studio-card/80 px-4 py-3 backdrop-blur-md sm:px-5">
+            <div className="flex min-w-0 basis-full items-center gap-3 sm:flex-1 sm:basis-auto">
               <span className="min-w-0 truncate text-xs font-semibold text-white">
                 {asset.title}
               </span>
@@ -317,6 +334,37 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                 </span>
               )}
             </div>
+
+            {/* Browse the list without closing the window */}
+            {(onPrevious || onNext) && (
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onPrevious}
+                  disabled={!onPrevious}
+                  aria-label="الملف السابق"
+                  title="الملف السابق"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-studio-surface text-white transition hover:bg-studio-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-blue disabled:opacity-30 disabled:hover:bg-studio-surface"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+                {position && (
+                  <span dir="ltr" className="min-w-[3.5rem] text-center font-mono text-xs text-studio-text-secondary">
+                    {position}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={onNext}
+                  disabled={!onNext}
+                  aria-label="الملف التالي"
+                  title="الملف التالي"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-studio-surface text-white transition hover:bg-studio-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-blue disabled:opacity-30 disabled:hover:bg-studio-surface"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+              </div>
+            )}
 
             <div className="flex shrink-0 items-center gap-2">
               {/* Approval Toggle */}

@@ -22,11 +22,14 @@ export default async function AdminProjectDetailPage({ params }: PageProps) {
     return notFound();
   }
 
-  const assets = await dataService.getAssetsForProject(id, false);
+  const [assets, sections] = await Promise.all([
+    dataService.getAssetsForProject(id, false),
+    dataService.getSectionsForProject(id),
+  ]);
 
   return (
     <Suspense fallback={<div className="min-h-screen bg-studio-bg flex items-center justify-center text-studio-text-muted">جارٍ التحميل...</div>}>
-      <ProjectAssetsManager project={project} initialAssets={assets} />
+      <ProjectAssetsManager project={project} initialAssets={assets} initialSections={sections} />
     </Suspense>
   );
 }

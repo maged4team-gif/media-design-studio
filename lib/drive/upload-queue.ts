@@ -133,6 +133,11 @@ export interface QueueItem {
   samples: ProgressSample[];
   createdAt: number;
   completedAt?: number;
+  /** Section the file goes into; null = directly in the project. */
+  sectionId?: string | null;
+  sectionTitle?: string | null;
+  /** Position in the project, so files keep their folder order whichever finishes first. */
+  sortOrder?: number;
 }
 
 export interface RestoredSessionMetadata {

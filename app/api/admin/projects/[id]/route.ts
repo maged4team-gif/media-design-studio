@@ -95,8 +95,11 @@ export async function GET(req: Request, { params }: RouteProps) {
   const { id } = await params;
 
   try {
-    const assets = await dataService.getAssetsForProject(id, false);
-    return NextResponse.json({ assets });
+    const [assets, sections] = await Promise.all([
+      dataService.getAssetsForProject(id, false),
+      dataService.getSectionsForProject(id),
+    ]);
+    return NextResponse.json({ assets, sections });
   } catch (error: any) {
     console.error('Fetch project assets error:', error);
     return NextResponse.json({ error: error?.message || 'تعذر جلب ملفات المشروع' }, { status: 500 });

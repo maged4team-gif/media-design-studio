@@ -123,7 +123,7 @@ export const AssetCard: React.FC<AssetCardProps> = ({
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
             />
             {/* Play Button Overlay */}
-            <div className="absolute inset-0 flex items-center justify-center bg-black/30 backdrop-blur-[1px] transition group-hover:bg-black/10">
+            <div className="absolute inset-0 flex items-center justify-center bg-black/10 transition group-hover:bg-transparent">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-studio-blue/90 text-white shadow-lg shadow-studio-blue/40 transition-transform group-hover:scale-110">
                 <Play className="h-5 w-5 fill-current translate-x-[-1px]" />
               </div>

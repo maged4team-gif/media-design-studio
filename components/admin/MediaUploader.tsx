@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { UPLOAD_ACCEPT_ATTRIBUTE } from '@/lib/upload/file-types';
-import { formatArabicFileCount } from '@/lib/utils/formatters';
+import { ALLOWED_UPLOAD_EXTENSIONS, UPLOAD_ACCEPT_ATTRIBUTE, getFileExtension } from '@/lib/upload/file-types';
+import { planFolderUpload, type FolderEntry } from '@/lib/upload/folder-plan';
+import { captureVideoFrame, getDroppedFolderEntries, readFolderEntries } from '@/lib/upload/browser-files';
+import { formatArabicFileCount, formatArabicSectionCount } from '@/lib/utils/formatters';
 import {
   Upload,
   AlertCircle,
@@ -21,8 +23,9 @@ import {
   Eye,
   EyeOff,
   Layers,
+  FolderUp,
 } from 'lucide-react';
-import { Asset } from '@/lib/supabase/database.types';
+import { Asset, AssetSection } from '@/lib/supabase/database.types';
 import {
   QueueItem,
   QueueSummary,
@@ -47,15 +50,40 @@ import {
 interface MediaUploaderProps {
   projectId: string;
   onUploadSuccess: (newAsset: Asset) => void;
+  /** Files already in the project: they give the next position, and folder uploads skip them. */
+  existingAssets: Asset[];
+  /** Section that plain file drops go into; null = directly in the project. */
+  targetSection: AssetSection | null;
+  /** A folder upload created sections: the full new list. */
+  onSectionsChange: (sections: AssetSection[]) => void;
+  /** Picture taken from the first video of a batch. */
+  onFirstFrame?: (picture: Blob) => void;
 }
 
 interface PendingRegistration {
   fileId: string;
   title: string;
   fileName: string;
+  sectionId?: string | null;
+  sortOrder?: number;
 }
 
-export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploadSuccess }) => {
+type AssetPlacement = Pick<PendingRegistration, 'sectionId' | 'sortOrder'> & { durationSeconds?: number | null };
+
+/** A file waiting to enter the queue, with the section it goes into. */
+interface PlacedFile {
+  file: File;
+  section: Pick<AssetSection, 'id' | 'title'> | null;
+}
+
+export const MediaUploader: React.FC<MediaUploaderProps> = ({
+  projectId,
+  onUploadSuccess,
+  existingAssets,
+  targetSection,
+  onSectionsChange,
+  onFirstFrame,
+}) => {
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [hideCompleted, setHideCompleted] = useState(false);
@@ -68,7 +96,11 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
   // Session persistence across page reloads
   const [restoredSessions, setRestoredSessions] = useState<RestoredSessionMetadata[]>([]);
 
+  const [preparingFolder, setPreparingFolder] = useState(false);
+  const firstFrameItemRef = useRef<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const queueRef = useRef<QueueItem[]>([]);
   queueRef.current = queue;
 
@@ -173,7 +205,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
   }, [PENDING_REG_KEY]);
 
   const registerDriveAsset = useCallback(
-    async (fileId: string, title: string): Promise<Asset> => {
+    async (fileId: string, title: string, placement: AssetPlacement = {}): Promise<Asset> => {
       const regRes = await fetch('/api/admin/drive/upload/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -181,6 +213,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
           fileId,
           projectId,
           title,
+          ...placement,
         }),
       });
 
@@ -200,7 +233,10 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
 
     setRetryingRegIds((prev) => ({ ...prev, [fileId]: true }));
     try {
-      const asset = await registerDriveAsset(item.fileId, item.title);
+      const asset = await registerDriveAsset(item.fileId, item.title, {
+        sectionId: item.sectionId,
+        sortOrder: item.sortOrder,
+      });
       removePendingRegistration(fileId);
       onUploadSuccess(asset);
       setNotification({ message: `تم تسجيل ملف "${item.fileName}" بنجاح!`, type: 'success' });
@@ -270,6 +306,9 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
         abortController: controller,
         errorMessage: null,
       });
+
+      // Taken from the local file while it uploads: a ready cover without waiting for Google Drive
+      const framePromise = getFileCategory(item.name, item.type) === 'video' ? captureVideoFrame(item.file) : null;
 
       try {
         let uploadToken = item.uploadToken;
@@ -466,7 +505,24 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
         const cleanTitle = item.name.replace(/\.[^/.]+$/, '');
 
         try {
-          const asset = await registerDriveAsset(driveFileId, cleanTitle);
+          const frame = await framePromise;
+          const asset = await registerDriveAsset(driveFileId, cleanTitle, {
+            sectionId: item.sectionId,
+            sortOrder: item.sortOrder,
+            durationSeconds: frame?.durationSeconds,
+          });
+          if (frame) {
+            // Optional: without it the card falls back to the picture Google Drive makes
+            await fetch(`/api/admin/assets/${asset.id}/thumbnail`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'image/jpeg' },
+              body: frame.blob,
+            }).catch(() => null);
+            if (firstFrameItemRef.current === item.id) {
+              firstFrameItemRef.current = null;
+              onFirstFrame?.(frame.blob);
+            }
+          }
           updateQueueItem(item.id, {
             status: 'completed',
             completedAt: Date.now(),
@@ -484,6 +540,8 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
             fileId: driveFileId,
             title: cleanTitle,
             fileName: item.name,
+            sectionId: item.sectionId,
+            sortOrder: item.sortOrder,
           });
           updateQueueItem(item.id, {
             status: 'failed',
@@ -504,7 +562,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
         });
       }
     },
-    [projectId, onUploadSuccess, updateQueueItem, addPendingRegistration, registerDriveAsset]
+    [projectId, onUploadSuccess, onFirstFrame, updateQueueItem, addPendingRegistration, registerDriveAsset]
   );
 
   // -------------------------------------------------------------
@@ -552,13 +610,18 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
   // -------------------------------------------------------------
   // 7. User Actions (Add, Pause, Resume, Cancel, Retry, Clear)
   // -------------------------------------------------------------
-  const handleAddFiles = (files: FileList | File[]) => {
-    if (!files || files.length === 0) return;
+  const addPlacedFiles = (placed: PlacedFile[]) => {
+    if (placed.length === 0) return;
 
     const newItems: QueueItem[] = [];
     const oversizedNames: string[] = [];
+    let nextOrder = Math.max(
+      0,
+      ...existingAssets.map((a) => a.sort_order || 0),
+      ...queueRef.current.map((q) => q.sortOrder || 0)
+    );
 
-    Array.from(files).forEach((file) => {
+    placed.forEach(({ file, section }) => {
       if (file.size > MAX_FILE_SIZE_BYTES) {
         oversizedNames.push(file.name);
         return;
@@ -596,6 +659,9 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
         abortController: null,
         samples: [],
         createdAt: Date.now(),
+        sectionId: section?.id ?? null,
+        sectionTitle: section?.title ?? null,
+        sortOrder: ++nextOrder,
       });
 
       // Remove from restored sessions list if attached
@@ -612,7 +678,70 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
     }
 
     if (newItems.length > 0) {
+      const firstVideo = newItems.find((q) => getFileCategory(q.name, q.type) === 'video');
+      if (!firstFrameItemRef.current && firstVideo) firstFrameItemRef.current = firstVideo.id;
       setQueue((prev) => [...prev, ...newItems]);
+    }
+  };
+
+  const handleAddFiles = (files: FileList | File[]) => {
+    addPlacedFiles(Array.from(files, (file) => ({ file, section: targetSection })));
+  };
+
+  // Each folder becomes a section; files already in that section are skipped, so a
+  // folder can be dropped again to continue an interrupted upload
+  const handleAddFolder = async (entriesPromise: Promise<FolderEntry<File>[]>) => {
+    setPreparingFolder(true);
+    setNotification(null);
+    try {
+      const entries = (await entriesPromise).filter(
+        ({ file }) => !file.name.startsWith('.') && ALLOWED_UPLOAD_EXTENSIONS.has(getFileExtension(file.name))
+      );
+      if (entries.length === 0) {
+        setNotification({ message: 'لا توجد في المجلد ملفات من الأنواع المدعومة', type: 'warning' });
+        return;
+      }
+
+      const plan = planFolderUpload(entries);
+      let byTitle = new Map<string, AssetSection>();
+      if (plan.sectionTitles.length > 0) {
+        const res = await fetch(`/api/admin/projects/${projectId}/sections`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ titles: plan.sectionTitles }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !Array.isArray(data.sections)) throw new Error(data.error || 'تعذر إنشاء أقسام المجلد');
+        onSectionsChange(data.sections);
+        byTitle = new Map((data.sections as AssetSection[]).map((s) => [s.title, s]));
+      }
+
+      const placed = plan.items.map(({ file, sectionTitle }) => ({
+        file,
+        section: (sectionTitle && byTitle.get(sectionTitle)) || null,
+      }));
+      const fresh = placed.filter(
+        ({ file, section }) =>
+          !existingAssets.some(
+            (a) =>
+              (a.section_id ?? null) === (section?.id ?? null) &&
+              a.original_filename === file.name &&
+              a.file_size === file.size
+          )
+      );
+      const skipped = placed.length - fresh.length;
+      addPlacedFiles(fresh);
+
+      const parts = [
+        fresh.length > 0 ? `أضيفت إلى القائمة: ${formatArabicFileCount(fresh.length)}` : 'كل ملفات المجلد مرفوعة من قبل',
+        plan.sectionTitles.length > 0 ? formatArabicSectionCount(plan.sectionTitles.length) : null,
+        skipped > 0 && fresh.length > 0 ? `تجاوزنا المرفوع سابقاً: ${formatArabicFileCount(skipped)}` : null,
+      ].filter(Boolean);
+      setNotification({ message: parts.join(' • '), type: 'success' });
+    } catch (err: any) {
+      setNotification({ message: err?.message || 'تعذرت قراءة المجلد', type: 'warning' });
+    } finally {
+      setPreparingFolder(false);
     }
   };
 
@@ -701,7 +830,10 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    if (e.dataTransfer.files) {
+    const folderEntries = getDroppedFolderEntries(e.dataTransfer);
+    if (folderEntries) {
+      handleAddFolder(readFolderEntries(folderEntries));
+    } else if (e.dataTransfer.files.length > 0) {
       handleAddFiles(e.dataTransfer.files);
     }
   };
@@ -899,10 +1031,10 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
         </div>
 
         <h3 className="mt-4 text-sm font-bold text-white">
-          إضافة ملفات إلى قائمة الرفع (اسحب الملفات هنا أو انقر للاختيار)
+          {targetSection ? `إضافة ملفات إلى قسم «${targetSection.title}»` : 'اسحب الملفات أو المجلدات هنا، أو انقر لاختيار ملفات'}
         </h3>
         <p className="mt-1 text-xs text-studio-text-secondary max-w-md leading-relaxed">
-          يمكنك اختيار عدة ملفات معاً. يتم الرفع بتقنية التجزئة المباشرة والاستئناف التلقائي عبر Google Drive بمعدل ملفين متزامنين.
+          عند سحب مجلد يتحول كل مجلد داخله إلى قسم ببطاقة مستقلة، وترتَّب ملفاته حسب أسمائها. يمكنك متابعة رفع توقف بسحب المجلد نفسه مرة أخرى.
         </p>
         <div className="mt-3 flex items-center gap-3 text-[11px] text-studio-text-muted">
           <span>الحد الأقصى: 500 ميغابايت لكل ملف</span>
@@ -910,6 +1042,32 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
           <span>يدعم الفيديو والصور والتصاميم</span>
         </div>
       </div>
+
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        // React has no type for this attribute; every current browser supports it
+        {...({ webkitdirectory: '' } as Record<string, string>)}
+        onChange={(e) => {
+          const files = Array.from(e.target.files || []);
+          e.target.value = '';
+          if (files.length > 0) {
+            handleAddFolder(Promise.resolve(files.map((file) => ({ file, path: file.webkitRelativePath || file.name }))));
+          }
+        }}
+        aria-label="اختيار مجلد للرفع"
+        className="hidden"
+      />
+      <button
+        type="button"
+        onClick={() => folderInputRef.current?.click()}
+        disabled={preparingFolder}
+        className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-studio-surface px-4 py-2.5 text-xs font-semibold text-white transition hover:border-studio-blue/50 hover:bg-studio-card disabled:opacity-60"
+      >
+        <FolderUp className="h-4 w-4 text-studio-gold" />
+        <span>{preparingFolder ? 'جارٍ قراءة المجلد وتجهيز الأقسام...' : 'اختيار مجلد كامل وتحويل مجلداته إلى أقسام'}</span>
+      </button>
 
       {/* ------------------------------------------------------- */}
       {/* Upload Queue Section (Appears when queue has items)    */}
@@ -1061,6 +1219,9 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
                             <span>{QUEUE_STATUS_LABELS[item.status]}</span>
                           </span>
                         </div>
+                        {item.sectionTitle && (
+                          <p className="mt-0.5 truncate text-[11px] text-studio-gold">{item.sectionTitle}</p>
+                        )}
                         <div className="flex items-center gap-3 mt-1 text-[11px] font-mono text-studio-text-secondary">
                           <span>
                             {formatBytes(item.uploadedBytes)} / {formatBytes(item.size)}

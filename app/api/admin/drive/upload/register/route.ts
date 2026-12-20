@@ -34,6 +34,7 @@ export async function POST(req: Request) {
       durationSeconds,
       version,
       sortOrder,
+      sectionId,
     } = body;
 
     if (!fileId || !projectId || !title) {
@@ -46,6 +47,13 @@ export async function POST(req: Request) {
     const project = await dataService.getProjectById(projectId);
     if (!project) {
       return NextResponse.json({ error: 'المشروع المحدد غير موجود' }, { status: 404 });
+    }
+
+    if (sectionId) {
+      const section = await dataService.getSectionById(String(sectionId));
+      if (!section || section.project_id !== project.id) {
+        return NextResponse.json({ error: 'القسم المحدد غير موجود في هذا المشروع' }, { status: 400 });
+      }
     }
 
     // 1. Server-side Pre-registration Verification against Google Drive
@@ -179,6 +187,7 @@ export async function POST(req: Request) {
         drive_file_id: fileId,
         drive_folder_id: project.drive_folder_id,
         source: 'drive',
+        section_id: sectionId || null,
       } as any);
 
       return NextResponse.json({

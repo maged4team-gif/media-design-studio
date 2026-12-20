@@ -156,3 +156,12 @@ export function formatArabicCommentCount(count: number | null | undefined): stri
   return `${n} ملاحظة`;
 }
 
+/** Section count with the grammatical Arabic plural (قسم، قسمان، أقسام، قسماً). */
+export function formatArabicSectionCount(n: number): string {
+  if (n === 0) return 'لا توجد أقسام';
+  if (n === 1) return 'قسم واحد';
+  if (n === 2) return 'قسمان';
+  const rem100 = n % 100;
+  if (rem100 >= 3 && rem100 <= 10) return `${n} أقسام`;
+  return rem100 >= 11 ? `${n} قسماً` : `${n} قسم`;
+}
