@@ -38,23 +38,14 @@ export function isServerSupabaseConfigured(): boolean {
 }
 
 let _testSupabaseClientOverride: SupabaseClient | null = null;
-let _supabaseFailureTimestamp = 0;
-const CIRCUIT_BREAKER_RESET_MS = 60000;
+let _cachedClient: { key: string; client: SupabaseClient } | null = null;
 
-export function isSupabaseHealthy(): boolean {
-  if (_supabaseFailureTimestamp > 0 && Date.now() - _supabaseFailureTimestamp < CIRCUIT_BREAKER_RESET_MS) {
-    return false;
-  }
-  return true;
-}
+const DB_TIMEOUT_MS = 10_000;
+const STORAGE_TIMEOUT_MS = 120_000;
 
+/** Logs a failed database call. One bad request must never affect other requests. */
 export function reportSupabaseFailure(err?: any): void {
-  _supabaseFailureTimestamp = Date.now();
-  console.warn('[Supabase Circuit Breaker tripped] Switching to resilient fallback for 60s:', err?.message || err);
-}
-
-export function reportSupabaseSuccess(): void {
-  _supabaseFailureTimestamp = 0;
+  console.warn('[Supabase] Call failed:', err?.message || err);
 }
 
 export function setTestSupabaseClient(client: any | null): void {
@@ -66,18 +57,19 @@ export function getServerSupabase(): SupabaseClient | null {
     return _testSupabaseClientOverride;
   }
 
-  if (!isSupabaseHealthy()) {
-    return null;
-  }
-
   if (!isServerSupabaseConfigured()) {
     return null;
   }
   const supabaseUrl = cleanEnvString(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const serviceRoleKey = cleanEnvString(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
+  const cacheKey = `${supabaseUrl}|${serviceRoleKey}`;
+  if (_cachedClient?.key === cacheKey) {
+    return _cachedClient.client;
+  }
+
   try {
-    return createClient(supabaseUrl, serviceRoleKey, {
+    const client = createClient(supabaseUrl, serviceRoleKey, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
@@ -86,11 +78,15 @@ export function getServerSupabase(): SupabaseClient | null {
         fetch: (url, options) => {
           return fetch(url, {
             ...options,
-            signal: options?.signal || AbortSignal.timeout(2000),
+            signal:
+              options?.signal ||
+              AbortSignal.timeout(String(url).includes('/storage/v1/') ? STORAGE_TIMEOUT_MS : DB_TIMEOUT_MS),
           });
         },
       },
     });
+    _cachedClient = { key: cacheKey, client };
+    return client;
   } catch (err) {
     reportSupabaseFailure(err);
     console.error('[Supabase Init Error]:', err);

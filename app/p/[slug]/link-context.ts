@@ -10,28 +10,22 @@ import { getAssetPreviewKind, linkAllowsDownload } from '@/lib/link-controls';
  * Request-scoped lookups shared by generateMetadata and the page render,
  * so each request hits the database once per link / project.
  */
-export const getClientLink = cache(async (slug: string): Promise<AccessLink | null> => {
-  try {
-    return await dataService.getAccessLinkBySlug(slug);
-  } catch (err) {
-    console.error('Failed to get access link:', err);
-    return null;
-  }
-});
+export const getClientLink = cache(
+  // A database failure reaches error.tsx: it must not read as "this link does not exist"
+  async (slug: string): Promise<AccessLink | null> => dataService.getAccessLinkBySlug(slug)
+);
 
-export const getClientProject = cache(async (linkId: string, projectId: string) => {
-  try {
-    return await dataService.getProjectForClient(linkId, projectId);
-  } catch (err) {
-    console.error('Failed to get project for client:', err);
-    return null;
-  }
-});
+export const getClientProject = cache(async (linkId: string, projectId: string) =>
+  dataService.getProjectForClient(linkId, projectId)
+);
 
 const STUDIO_DESCRIPTION = 'منصة استعراض واعتماد مشاريع التصميم والهويات التلفزيونية';
 
 /** Tab title + link-preview metadata that follows the link's page identity. Never indexed. */
 export function buildClientMetadata(link: AccessLink | null, pageTitle?: string | null): Metadata {
+  // Unknown link: nothing about the platform in the tab or in link previews
+  if (!link) return { title: 'الصفحة غير موجودة', robots: { index: false, follow: false } };
+
   const branding = resolveLinkBranding(link);
   const title = buildClientPageTitle(branding, pageTitle);
   const description = branding.mode === 'studio' ? STUDIO_DESCRIPTION : pageTitle?.trim() || 'ملفات مشتركة';
@@ -81,18 +75,18 @@ export function limitEngagementToLink(assets: Asset[], link: AccessLink): Asset[
 }
 
 /**
- * View-only links: no direct storage addresses reach the browser. Previewable files keep
+ * Storage identifiers never reach the browser. On view-only links, previewable files keep
  * their playback URL; every other file only has the protected route, which refuses it.
  */
 export function restrictAssetDelivery(assets: Asset[], link: AccessLink): Asset[] {
-  if (linkAllowsDownload(link)) return assets;
+  const viewOnly = !linkAllowsDownload(link);
   return assets.map((asset) => ({
     ...asset,
     file_url: `/api/media/${asset.id}`,
     storage_path: null,
     drive_file_id: null,
     drive_folder_id: null,
-    playback_url: getAssetPreviewKind(asset) ? asset.playback_url : `/api/media/${asset.id}`,
+    playback_url: viewOnly && !getAssetPreviewKind(asset) ? `/api/media/${asset.id}` : asset.playback_url,
   }));
 }
 

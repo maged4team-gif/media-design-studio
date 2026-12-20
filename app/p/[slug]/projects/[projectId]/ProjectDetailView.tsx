@@ -25,6 +25,8 @@ interface ProjectDetailViewProps {
 
 type FilterTab = 'all' | 'video' | 'image' | 'file';
 
+const NETWORK_ERROR = 'تعذر الاتصال بالخادم. يرجى المحاولة مجدداً.';
+
 export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   viewerName,
   linkId,
@@ -56,20 +58,23 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     }
   }, []);
 
-  // Check URL query parameters for shared asset links: ?asset=...
+  // Shared asset links (?asset=...): open that asset once on load, then drop it from the URL
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const assetParam = params.get('asset');
-      if (assetParam) {
-        const found = assets.find((a) => a.id === assetParam);
-        if (found) {
-          setSelectedAsset(found);
-          setIsLightboxOpen(true);
-        }
-      }
+    const params = new URLSearchParams(window.location.search);
+    const assetParam = params.get('asset');
+    if (!assetParam) return;
+
+    const found = initialAssets.find((a) => a.id === assetParam);
+    if (found) {
+      setSelectedAsset(found);
+      setIsLightboxOpen(true);
     }
-  }, [assets]);
+
+    params.delete('asset');
+    const query = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Filter assets by tab
   const filteredAssets = useMemo(() => {
@@ -116,10 +121,12 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           slug,
           approved: nextState,
         }),
+      }).catch(() => {
+        throw new Error(NETWORK_ERROR);
       });
 
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.approval) {
         throw new Error(data.error || 'تعذر تحديث حالة الاعتماد');
       }
 
@@ -175,10 +182,12 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         body: text,
         timestampSeconds,
       }),
+    }).catch(() => {
+      throw new Error(NETWORK_ERROR);
     });
 
-    const data = await res.json();
-    if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.comment) {
       throw new Error(data.error || 'تعذر إرسال الملاحظة');
     }
 
@@ -232,7 +241,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       <main className="mx-auto flex-1 w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
         {/* Error notification banner if any operation fails */}
         {errorMessage && (
-          <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs font-semibold text-red-400 animate-slide-up">
+          <div role="alert" className="fixed bottom-4 inset-x-4 z-[60] mx-auto flex max-w-2xl items-center gap-2 rounded-xl border border-red-500/40 bg-red-950 p-4 text-xs font-semibold text-red-300 shadow-2xl animate-slide-up">
             <AlertCircle className="h-4 w-4 flex-shrink-0" />
             <span>{errorMessage}</span>
           </div>
@@ -297,11 +306,11 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   </div>
                   <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/10">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-studio-blue via-studio-cyan to-studio-gold transition-all duration-700 ease-out"
+                      className="h-full rounded-full bg-gradient-to-r from-studio-blue to-studio-gold transition-all duration-700 ease-out"
                       style={{ width: `${progress}%` }}
                     />
                   </div>
-                  <div className="mt-2 text-left text-[11px] text-studio-text-muted">
+                  <div className="mt-2 text-end text-[11px] text-studio-text-muted">
                     {progress === 100 ? 'مكتمل ومعتمد' : 'قيد المراجعة والإنتاج'}
                   </div>
                 </div>
@@ -315,6 +324,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('all')}
+            aria-pressed={activeTab === 'all'}
             className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
               activeTab === 'all'
                 ? 'bg-studio-blue text-white shadow-lg shadow-studio-blue/25'
@@ -328,6 +338,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('video')}
+            aria-pressed={activeTab === 'video'}
             className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
               activeTab === 'video'
                 ? 'bg-studio-blue text-white shadow-lg shadow-studio-blue/25'
@@ -341,6 +352,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('image')}
+            aria-pressed={activeTab === 'image'}
             className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
               activeTab === 'image'
                 ? 'bg-studio-blue text-white shadow-lg shadow-studio-blue/25'
@@ -354,6 +366,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('file')}
+            aria-pressed={activeTab === 'file'}
             className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
               activeTab === 'file'
                 ? 'bg-studio-blue text-white shadow-lg shadow-studio-blue/25'
@@ -382,6 +395,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   approvalLoading={approvalLoadingId === asset.id}
                   allowFeedback={project.allow_feedback !== false}
                   allowDownload={allowDownload}
+                  isDirect={isDirectLink}
                 />
               ))}
             </div>
@@ -412,6 +426,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         onAddComment={handleAddComment}
         allowFeedback={project.allow_feedback !== false}
         allowDownload={allowDownload}
+        isDirect={isDirectLink}
       />
 
       {footerText && (

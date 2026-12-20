@@ -27,6 +27,9 @@ export async function PATCH(req: Request, { params }: RouteProps) {
     const updateData: Record<string, unknown> = {};
 
     if (body.title !== undefined) updateData.title = body.title.trim();
+    if (body.description !== undefined) {
+      updateData.description = typeof body.description === 'string' ? body.description.trim() || null : null;
+    }
     if (body.status !== undefined) {
       if (!isValidProjectStatus(body.status)) {
         return NextResponse.json(

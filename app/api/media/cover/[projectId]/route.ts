@@ -52,7 +52,8 @@ export async function GET(req: Request, { params }: RouteProps) {
       return new Response(imgBuffer, {
         headers: {
           'Content-Type': mime,
-          'Cache-Control': 'public, max-age=86400, immutable',
+          'Cache-Control': 'private, max-age=86400',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
@@ -84,7 +85,7 @@ export async function GET(req: Request, { params }: RouteProps) {
 
   // 5. External or local fallback (must be a valid web URL, never a raw storage path)
   if (isDirectWebUrl(project.cover_url)) {
-    return NextResponse.redirect(project.cover_url!, { status: 307 });
+    return NextResponse.redirect(new URL(project.cover_url!, req.url), { status: 307 });
   }
 
   if (getDataMode() === 'demo') {

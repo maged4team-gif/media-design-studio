@@ -16,15 +16,23 @@ export function formatSeconds(seconds: number | null | undefined): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function formatArabicDate(dateStr: string): string {
+/** Every Arabic date in the app: Gregorian calendar with Latin digits, date and time unless options say otherwise. */
+export function formatArabicDate(
+  dateStr: string,
+  options: Intl.DateTimeFormatOptions = {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }
+): string {
   try {
     const d = new Date(dateStr);
-    return new Intl.DateTimeFormat('ar-SA', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
+    return new Intl.DateTimeFormat('ar', {
+      calendar: 'gregory',
+      numberingSystem: 'latn',
+      ...options,
     }).format(d);
   } catch {
     return dateStr;

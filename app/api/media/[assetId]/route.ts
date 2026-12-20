@@ -6,6 +6,7 @@ import { dataService, getDataMode } from '@/lib/data/service';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { streamFile, isDriveConfigured, getDriveThumbnailStream } from '@/lib/drive/client';
 import { getAssetPreviewKind, linkAllowsDownload } from '@/lib/link-controls';
+import { attachmentDisposition, isSafeInlineType } from '@/lib/media-delivery';
 
 interface RouteProps {
   params: Promise<{
@@ -68,27 +69,29 @@ export async function GET(req: Request, { params }: RouteProps) {
   if (isThumbnail) {
     // A. Check Google Drive stored assets (Images & Videos)
     if (asset.drive_file_id && (await isDriveConfigured())) {
-      // 1. Fetch fresh thumbnail via drive_file_id or thumbnail_url with fallback
-      try {
-        const thumbStream = await getDriveThumbnailStream(asset.drive_file_id, req.signal);
-        if (thumbStream && thumbStream.body) {
-          const headers = new Headers(thumbStream.headers);
-          return new Response(thumbStream.body, { status: thumbStream.status, headers });
-        }
-      } catch (err: any) {
-        console.error('Failed to stream Drive thumbnail via drive_file_id:', err?.message);
-      }
-
-      if (asset.thumbnail_url) {
+      // 1. The stored thumbnail link first (no metadata call); it refreshes itself when expired
+      if (asset.thumbnail_url?.startsWith('http')) {
         try {
           const thumbStream = await getDriveThumbnailStream(asset.thumbnail_url, req.signal, asset.drive_file_id);
           if (thumbStream && thumbStream.body) {
             const headers = new Headers(thumbStream.headers);
+            headers.set('X-Content-Type-Options', 'nosniff');
             return new Response(thumbStream.body, { status: thumbStream.status, headers });
           }
         } catch (err: any) {
-          console.error('Failed to stream Drive thumbnail via url fallback:', err?.message);
+          console.error('Failed to stream Drive thumbnail via stored link:', err?.message);
         }
+      }
+
+      try {
+        const thumbStream = await getDriveThumbnailStream(asset.drive_file_id, req.signal);
+        if (thumbStream && thumbStream.body) {
+          const headers = new Headers(thumbStream.headers);
+          headers.set('X-Content-Type-Options', 'nosniff');
+          return new Response(thumbStream.body, { status: thumbStream.status, headers });
+        }
+      } catch (err: any) {
+        console.error('Failed to stream Drive thumbnail via drive_file_id:', err?.message);
       }
 
       // 2. If it's an image, streaming the image file directly is valid
@@ -96,7 +99,8 @@ export async function GET(req: Request, { params }: RouteProps) {
         try {
           const streamRes = await streamFile(asset.drive_file_id, null, req.signal);
           const headers = new Headers(streamRes.headers);
-          headers.set('Cache-Control', 'public, max-age=86400');
+          headers.set('Cache-Control', 'private, max-age=86400');
+          headers.set('X-Content-Type-Options', 'nosniff');
           return new Response(streamRes.body, { status: streamRes.status, headers });
         } catch (err: any) {
           console.error('Failed to stream Drive image thumbnail:', err?.message);
@@ -119,7 +123,7 @@ export async function GET(req: Request, { params }: RouteProps) {
 
     // C. Non-Google direct web URLs (e.g. Unsplash, external CDN)
     if (isDirectWebUrl(asset.thumbnail_url) && !asset.thumbnail_url?.includes('googleusercontent.com')) {
-      return NextResponse.redirect(asset.thumbnail_url!, { status: 307 });
+      return NextResponse.redirect(new URL(asset.thumbnail_url!, req.url), { status: 307 });
     }
 
     // D. For videos without dedicated thumbnails, strictly forbid streaming the video file
@@ -156,9 +160,9 @@ export async function GET(req: Request, { params }: RouteProps) {
       const headers = new Headers(streamRes.headers);
       headers.set('Cache-Control', 'private, no-store');
 
-      if (isDownload) {
-        const filename = encodeURIComponent(asset.original_filename || asset.title || 'download');
-        headers.set('Content-Disposition', `attachment; filename="${filename}"`);
+      // Files a browser could execute (HTML, SVG, ...) are never opened from this origin
+      if (isDownload || !isSafeInlineType(headers.get('content-type') || asset.mime_type)) {
+        headers.set('Content-Disposition', attachmentDisposition(asset.original_filename || asset.title || 'download'));
       } else {
         headers.set('Content-Disposition', 'inline');
       }
@@ -176,7 +180,6 @@ export async function GET(req: Request, { params }: RouteProps) {
           error: isGrantError
             ? 'رمز Google Drive غير صالح أو تم إلغاؤه. أعد ربط Google Drive أو حدّث Refresh Token في بيئة التشغيل.'
             : 'تعذر الاتصال بـ Google Drive لبث الوسائط: يرجى التحقق من اتصال الخادم بالإنترنت وصلاحية الحساب.',
-          details: streamErr?.message,
         },
         { status: isGrantError ? 503 : 502 }
       );
@@ -206,5 +209,5 @@ export async function GET(req: Request, { params }: RouteProps) {
   if (targetUrl?.includes('gtv-videos-bucket') || targetUrl?.includes('commondatastorage.googleapis.com')) {
     targetUrl = 'https://vjs.zencdn.net/v/oceans.mp4';
   }
-  return NextResponse.redirect(targetUrl, { status: 307 });
+  return NextResponse.redirect(new URL(targetUrl, req.url), { status: 307 });
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { StudioNotification } from '@/lib/supabase/database.types';
 import {
@@ -13,9 +13,17 @@ import {
   CheckCheck,
   ChevronLeft,
 } from 'lucide-react';
-import { formatSeconds } from '@/lib/utils/formatters';
+import { formatArabicDate, formatSeconds } from '@/lib/utils/formatters';
 
 const STORAGE_KEY = 'admin_last_read_notifications_time';
+const POLL_INTERVAL_MS = 60000;
+
+/** Arabic number agreement: 1 and 2 use the word alone, 3-10 the plural, 11+ the singular. */
+function formatTimeAgo(n: number, one: string, two: string, few: string, many: string): string {
+  if (n === 1) return `منذ ${one}`;
+  if (n === 2) return `منذ ${two}`;
+  return `منذ ${n} ${n <= 10 ? few : many}`;
+}
 
 function formatRelativeTime(dateStr: string): string {
   try {
@@ -26,11 +34,11 @@ function formatRelativeTime(dateStr: string): string {
     const diffDays = Math.floor(diffHours / 24);
 
     if (diffMin < 1) return 'الآن';
-    if (diffMin < 60) return `منذ ${diffMin} دقيقة`;
-    if (diffHours < 24) return `منذ ${diffHours} ساعة`;
+    if (diffMin < 60) return formatTimeAgo(diffMin, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة');
+    if (diffHours < 24) return formatTimeAgo(diffHours, 'ساعة', 'ساعتين', 'ساعات', 'ساعة');
     if (diffDays === 1) return 'أمس';
-    if (diffDays < 7) return `منذ ${diffDays} أيام`;
-    return new Date(dateStr).toLocaleDateString('ar-SA', { month: 'short', day: 'numeric' });
+    if (diffDays < 7) return formatTimeAgo(diffDays, 'يوم', 'يومين', 'أيام', 'يوماً');
+    return formatArabicDate(dateStr, { month: 'short', day: 'numeric' });
   } catch {
     return dateStr;
   }
@@ -40,6 +48,8 @@ export const NotificationsDropdown: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<StudioNotification[]>([]);
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [fetchFailed, setFetchFailed] = useState(false);
   const [lastReadTime, setLastReadTime] = useState<number>(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -56,29 +66,40 @@ export const NotificationsDropdown: React.FC = () => {
     }
   }, []);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
       const res = await fetch('/api/admin/notifications?limit=30');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.notifications) {
-          setNotifications(data.notifications);
-        }
+      if (!res.ok) throw new Error(`Notifications request failed: ${res.status}`);
+      const data = await res.json();
+      if (data.notifications) {
+        setNotifications(data.notifications);
       }
+      setFetchFailed(false);
+      setHasLoaded(true);
     } catch (err) {
       console.error('Failed to fetch notifications:', err);
+      setFetchFailed(true);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  // Initial fetch and polling every 25 seconds
+  // Initial fetch, polling while the tab is visible, and a refresh when it becomes visible again
   useEffect(() => {
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 25000);
-    return () => clearInterval(interval);
-  }, []);
+    const interval = setInterval(() => {
+      if (document.visibilityState !== 'hidden') fetchNotifications();
+    }, POLL_INTERVAL_MS);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') fetchNotifications();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [fetchNotifications]);
 
   // Close dropdown on outside click or Escape key
   useEffect(() => {
@@ -140,6 +161,8 @@ export const NotificationsDropdown: React.FC = () => {
             : 'border-white/10 bg-studio-surface text-studio-text-secondary hover:border-white/20 hover:text-white'
         }`}
         title="التنبيهات والملاحظات الأخيرة"
+        aria-label={unreadCount > 0 ? `التنبيهات والملاحظات الأخيرة: ${unreadCount} غير مقروء` : 'التنبيهات والملاحظات الأخيرة'}
+        aria-expanded={isOpen}
       >
         <Bell className="h-4 w-4" />
 
@@ -152,7 +175,7 @@ export const NotificationsDropdown: React.FC = () => {
 
       {/* Dropdown Panel */}
       {isOpen && (
-        <div className="absolute left-0 sm:right-auto sm:left-0 mt-2 z-50 w-80 sm:w-96 rounded-2xl border border-white/10 bg-studio-card/95 backdrop-blur-2xl shadow-2xl overflow-hidden animate-fade-in text-right">
+        <div className="absolute left-0 max-sm:fixed max-sm:left-4 mt-2 z-50 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-white/10 bg-studio-card/95 backdrop-blur-2xl shadow-2xl overflow-hidden animate-fade-in text-right">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 bg-white/[0.02]">
             <div className="flex items-center gap-2">
@@ -183,11 +206,19 @@ export const NotificationsDropdown: React.FC = () => {
                 disabled={loading}
                 className="text-studio-text-muted hover:text-white transition disabled:opacity-50 p-1"
                 title="تحديث التنبيهات"
+                aria-label="تحديث التنبيهات"
               >
                 <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin text-studio-blue-glow' : ''}`} />
               </button>
             </div>
           </div>
+
+          {/* A failed refresh keeps the last list, but says it may be stale */}
+          {fetchFailed && notifications.length > 0 && (
+            <p role="alert" className="border-b border-white/10 bg-red-500/10 px-4 py-2 text-[11px] text-red-300">
+              تعذر تحديث التنبيهات، وقد لا تكون القائمة محدّثة.
+            </p>
+          )}
 
           {/* List */}
           <div className="max-h-80 sm:max-h-96 overflow-y-auto divide-y divide-white/5 p-1">
@@ -269,6 +300,23 @@ export const NotificationsDropdown: React.FC = () => {
                   </button>
                 );
               })
+            ) : fetchFailed ? (
+              <div role="alert" className="p-8 text-center text-xs text-red-300">
+                <p>تعذر تحميل التنبيهات</p>
+                <button
+                  type="button"
+                  onClick={fetchNotifications}
+                  disabled={loading}
+                  className="mt-3 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-white/10 disabled:opacity-50"
+                >
+                  إعادة المحاولة
+                </button>
+              </div>
+            ) : !hasLoaded ? (
+              <div role="status" className="flex items-center justify-center gap-2 p-8 text-xs text-studio-text-muted">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                <span>جارٍ تحميل التنبيهات...</span>
+              </div>
             ) : (
               <div className="p-8 text-center text-xs text-studio-text-muted">
                 <Bell className="h-6 w-6 mx-auto mb-2 opacity-30" />

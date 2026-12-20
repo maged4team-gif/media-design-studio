@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { dataService } from '@/lib/data/service';
 import { setClientSession, clearClientSession } from '@/lib/auth/session';
-import { checkRateLimit, recordRateLimitAttempt, resetRateLimit, getClientIp } from '@/lib/auth/rate-limit';
+import { checkRateLimit, consumeRateLimit, recordRateLimitAttempt, resetRateLimit, getClientIp } from '@/lib/auth/rate-limit';
 import { verifyRequestOrigin } from '@/lib/auth/csrf';
 import { isLinkActive } from '@/lib/link-controls';
 import bcrypt from 'bcryptjs';
@@ -82,6 +82,12 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'يرجى إدخال كلمة المرور' }, { status: 400 });
       }
 
+      // Counted before the (slow) hash comparison: parallel guesses cannot outrun the limit
+      const ipConsume = consumeRateLimit(rateLimitKey, 5, RATE_WINDOW_MS);
+      if (!ipConsume.allowed) return rateLimitedResponse(ipConsume.retryAfterSeconds);
+      const slugConsume = consumeRateLimit(slugRateLimitKey, PER_LINK_MAX_FAILURES, RATE_WINDOW_MS);
+      if (!slugConsume.allowed) return rateLimitedResponse(slugConsume.retryAfterSeconds);
+
       const cleanPassword = password.trim();
       let isMatch = false;
 
@@ -99,8 +105,6 @@ export async function POST(req: Request) {
       }
 
       if (!isMatch) {
-        recordRateLimitAttempt(rateLimitKey);
-        recordRateLimitAttempt(slugRateLimitKey);
         return NextResponse.json({ error: 'كلمة المرور غير صحيحة' }, { status: 401 });
       }
     }

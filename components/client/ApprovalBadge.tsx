@@ -25,6 +25,7 @@ export const ApprovalBadge: React.FC<ApprovalBadgeProps> = ({
           if (!loading) onToggle();
         }}
         disabled={loading}
+        aria-pressed={approved}
         className={`group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all duration-200 ${
           approved
             ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25'

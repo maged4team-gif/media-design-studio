@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { UPLOAD_ACCEPT_ATTRIBUTE } from '@/lib/upload/file-types';
+import { formatArabicFileCount } from '@/lib/utils/formatters';
 import {
   Upload,
   AlertCircle,
@@ -735,7 +736,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
             <div className="flex items-center gap-2">
               <RotateCcw className="h-4 w-4 text-sky-400 flex-shrink-0" />
               <span className="font-semibold">
-                يوجد {restoredSessions.length} ملفات غير مكتملة من جلسة سابقة. اسحب أو اختر الملف نفسه لاستكمال الرفع مباشرة من حيث توقف:
+                {formatArabicFileCount(restoredSessions.length)} بانتظار استكمال الرفع من جلسة سابقة. اسحب أو اختر الملف نفسه للمتابعة مباشرة من حيث توقف:
               </span>
             </div>
             <button
@@ -748,6 +749,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
               }}
               className="text-white/60 hover:text-white transition"
               title="تجاهل"
+              aria-label="تجاهل"
             >
               <X className="h-4 w-4" />
             </button>
@@ -812,6 +814,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
                       onClick={() => removePendingRegistration(item.fileId)}
                       disabled={isRetryingThis}
                       title="تجاهل"
+                      aria-label={`تجاهل الملف ${item.fileName}`}
                       className="rounded-lg p-1 text-amber-400/60 hover:text-amber-300 hover:bg-amber-400/10 transition"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -844,7 +847,9 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
             <span>{notification.message}</span>
           </div>
           <button
+            type="button"
             onClick={() => setNotification(null)}
+            aria-label="إغلاق التنبيه"
             className="text-white/40 hover:text-white transition"
           >
             <X className="h-3.5 w-3.5" />
@@ -860,7 +865,16 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onClick={() => fileInputRef.current?.click()}
-        className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all duration-200 cursor-pointer ${
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+        role="button"
+        tabIndex={0}
+        aria-label="إضافة ملفات إلى قائمة الرفع"
+        className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-blue ${
           isDragging
             ? 'border-studio-blue bg-studio-blue/10 scale-[1.01]'
             : 'border-white/15 bg-studio-surface hover:border-studio-blue/50 hover:bg-studio-card'
@@ -1104,6 +1118,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
                           onClick={() => handleCancel(item)}
                           className="rounded-lg border border-white/10 bg-white/5 p-1 text-studio-text-secondary hover:text-red-400 hover:border-red-500/30 hover:bg-red-500/10 transition"
                           title="إلغاء الرفع"
+                          aria-label={`إلغاء رفع ${item.name}`}
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1125,6 +1140,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
                             onClick={() => handleRemoveFromList(item.id)}
                             className="rounded-lg border border-white/10 bg-white/5 p-1 text-studio-text-secondary hover:text-white transition"
                             title="إزالة من القائمة"
+                            aria-label={`إزالة ${item.name} من القائمة`}
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -1137,6 +1153,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({ projectId, onUploa
                           onClick={() => handleRemoveFromList(item.id)}
                           className="rounded-lg p-1 text-white/40 hover:text-white transition"
                           title="إزالة من القائمة"
+                          aria-label={`إزالة ${item.name} من القائمة`}
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>

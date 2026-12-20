@@ -1,9 +1,13 @@
+'use client';
+
 import React from 'react';
 import { Asset } from '@/lib/supabase/database.types';
 import { formatFileSize, formatSeconds, getAssetTypeLabel, formatClientMediaUrl, formatArabicCommentCount } from '@/lib/utils/formatters';
 import { ApprovalBadge } from './ApprovalBadge';
 import { getAssetPreviewKind } from '@/lib/link-controls';
+import { useCopyLink } from '@/components/shared/useCopyLink';
 import {
+  Check,
   Play,
   Eye,
   Download,
@@ -26,6 +30,8 @@ interface AssetCardProps {
   approvalLoading?: boolean;
   allowFeedback?: boolean;
   allowDownload?: boolean;
+  /** Direct project links keep direct mode in the links they share. */
+  isDirect?: boolean;
 }
 
 export const AssetCard: React.FC<AssetCardProps> = ({
@@ -39,7 +45,9 @@ export const AssetCard: React.FC<AssetCardProps> = ({
   approvalLoading = false,
   allowFeedback = true,
   allowDownload = true,
+  isDirect = false,
 }) => {
+  const { copied: linkCopied, copyLink } = useCopyLink();
   const commentCount = asset.comments?.length || 0;
 
   const mediaDisplayUrl = formatClientMediaUrl(asset.playback_url, asset.id, slug);
@@ -56,18 +64,11 @@ export const AssetCard: React.FC<AssetCardProps> = ({
     document.body.removeChild(link);
   };
 
-  const handleShare = async (e: React.MouseEvent) => {
+  const handleShare = (e: React.MouseEvent) => {
     e.stopPropagation();
     // Strict requirement: Share protected page view URL, NEVER the raw file URL
-    const protectedUrl = `${window.location.origin}/p/${slug}/projects/${projectId}?asset=${asset.id}`;
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(protectedUrl);
-        alert('تم نسخ رابط الصفحة المحمية للملف إلى الحافظة');
-      }
-    } catch {
-      alert(`الرابط المحمي: ${protectedUrl}`);
-    }
+    const directParam = isDirect ? '&direct=true' : '';
+    copyLink(`${window.location.origin}/p/${slug}/projects/${projectId}?asset=${asset.id}${directParam}`);
   };
 
   const renderFileIcon = () => {
@@ -100,6 +101,8 @@ export const AssetCard: React.FC<AssetCardProps> = ({
           <img
             src={thumbnailDisplay || mediaDisplayUrl}
             alt={asset.title}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             draggable={allowDownload}
             onContextMenu={allowDownload ? undefined : (e) => e.preventDefault()}
@@ -110,6 +113,8 @@ export const AssetCard: React.FC<AssetCardProps> = ({
             <img
               src={thumbnailDisplay}
               alt={asset.title}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={(e) => {
                 // If thumbnail endpoint returns error/404, hide image gracefully
@@ -183,7 +188,7 @@ export const AssetCard: React.FC<AssetCardProps> = ({
         )}
 
         {/* Action Buttons Toolbar */}
-        <div className="mt-4 flex items-center justify-between pt-3 border-t border-white/5 text-xs text-studio-text-secondary">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-1 pt-3 border-t border-white/5 text-xs text-studio-text-secondary">
           {/* مشاهدة */}
           <button
             type="button"
@@ -232,12 +237,15 @@ export const AssetCard: React.FC<AssetCardProps> = ({
           {/* مشاركة الرابط المحمي */}
           <button
             type="button"
-            aria-label={`مشاركة الرابط المحمي لملف ${asset.title}`}
+            aria-label={linkCopied ? 'تم نسخ الرابط' : `مشاركة الرابط المحمي لملف ${asset.title}`}
             onClick={handleShare}
-            className="flex items-center justify-center rounded-lg p-1.5 hover:bg-studio-surface hover:text-white transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
+            className="flex items-center justify-center gap-1 rounded-lg p-1.5 hover:bg-studio-surface hover:text-white transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
             title="مشاركة رابط الصفحة المحمية للملف"
           >
-            <Share2 className="h-3.5 w-3.5" />
+            {linkCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share2 className="h-3.5 w-3.5" />}
+            <span aria-live="polite" className="text-[11px] text-emerald-400 empty:hidden">
+              {linkCopied ? 'تم النسخ' : ''}
+            </span>
           </button>
         </div>
       </div>

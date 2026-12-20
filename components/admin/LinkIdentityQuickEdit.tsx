@@ -147,7 +147,7 @@ export const LinkIdentityQuickEdit: React.FC<LinkIdentityQuickEditProps> = ({ li
           type="button"
           onClick={handleSave}
           disabled={saving}
-          className="rounded-lg bg-studio-blue px-3.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-studio-blue-glow disabled:opacity-50"
+          className="rounded-lg bg-studio-blue px-3.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-studio-blue-subtle disabled:opacity-50"
         >
           {saving ? 'جارٍ الحفظ...' : 'حفظ الهوية'}
         </button>

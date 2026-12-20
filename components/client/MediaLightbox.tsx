@@ -5,8 +5,10 @@ import { Asset, Comment } from '@/lib/supabase/database.types';
 import { formatFileSize, formatSeconds, formatArabicDate, getAssetTypeLabel, formatClientMediaUrl } from '@/lib/utils/formatters';
 import { ApprovalBadge } from './ApprovalBadge';
 import { getAssetPreviewKind } from '@/lib/link-controls';
+import { useCopyLink } from '@/components/shared/useCopyLink';
 import {
   X,
+  Check,
   Download,
   Share2,
   Clock,
@@ -38,6 +40,8 @@ interface MediaLightboxProps {
   allowFeedback?: boolean;
   /** false on view-only links: download controls are not shown. */
   allowDownload?: boolean;
+  /** Direct project links keep direct mode in the links they share. */
+  isDirect?: boolean;
 }
 
 export const MediaLightbox: React.FC<MediaLightboxProps> = ({
@@ -54,7 +58,9 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   onAddComment,
   allowFeedback = true,
   allowDownload = true,
+  isDirect = false,
 }) => {
+  const { copied: linkCopied, copyLink } = useCopyLink();
   const [commentText, setCommentText] = useState('');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [commentError, setCommentError] = useState('');
@@ -83,16 +89,15 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
 
   // Close on Escape
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = 'hidden';
-    }
+    window.addEventListener('keydown', handleKeyDown);
+    document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = 'unset';
+      document.body.style.overflow = '';
     };
   }, [isOpen, onClose]);
 
@@ -144,25 +149,23 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     document.body.removeChild(link);
   };
 
-  const handleShare = async () => {
+  const handleShare = () => {
     // Strict requirement: Share protected page view URL, NEVER the raw file URL
-    const protectedUrl = `${window.location.origin}/p/${slug}/projects/${projectId}?asset=${asset.id}`;
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(protectedUrl);
-        alert('تم نسخ رابط الصفحة المحمية للملف إلى الحافظة');
-      }
-    } catch {
-      alert(`الرابط المحمي: ${protectedUrl}`);
-    }
+    const directParam = isDirect ? '&direct=true' : '';
+    copyLink(`${window.location.origin}/p/${slug}/projects/${projectId}?asset=${asset.id}${directParam}`);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4 md:p-6 animate-fade-in">
       {/* Modal Container */}
-      <div className={`relative flex h-full max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-studio-surface shadow-2xl ${
-        allowFeedback ? 'max-w-6xl lg:flex-row' : 'max-w-7xl'
-      }`}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`معاينة الملف: ${asset.title}`}
+        className={`relative flex h-full max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-studio-surface shadow-2xl ${
+          allowFeedback ? 'max-w-6xl lg:flex-row' : 'max-w-7xl'
+        }`}
+      >
         {/* Close Button */}
         <button
           type="button"
@@ -177,7 +180,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
         {/* Media Display Area (Main Area) */}
         <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-black/95">
           {asset.file_type === 'video' ? (
-            <div className="relative flex h-full w-full items-center justify-center p-2">
+            <div className="relative flex min-h-0 w-full flex-1 items-center justify-center p-2">
               {/* Video Loading State */}
               {videoState === 'loading' && (
                 <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/80 backdrop-blur-sm animate-fade-in text-center p-4">
@@ -204,7 +207,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                       type="button"
                       onClick={handleRetryVideo}
                       aria-label="إعادة محاولة تشغيل الفيديو"
-                      className="flex items-center gap-1.5 rounded-xl bg-studio-blue px-4 py-2 text-xs font-semibold text-white shadow-md shadow-studio-blue/30 hover:bg-studio-blue-glow transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
+                      className="flex items-center gap-1.5 rounded-xl bg-studio-blue px-4 py-2 text-xs font-semibold text-white shadow-md shadow-studio-blue/30 hover:bg-studio-blue-subtle transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       <span>إعادة المحاولة</span>
@@ -213,11 +216,11 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                       <button
                         type="button"
                         onClick={handleDownload}
-                        aria-label={`تنزيل الملف للمشاهدة المباشرة: ${asset.title}`}
+                        aria-label={`تحميل الملف للمشاهدة المباشرة: ${asset.title}`}
                         className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-studio-surface px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 transition focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        <span>تنزيل الملف المباشر</span>
+                        <span>تحميل الملف المباشر</span>
                       </button>
                     )}
                   </div>
@@ -242,7 +245,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
               />
             </div>
           ) : asset.file_type === 'image' ? (
-            <div className="flex h-full w-full items-center justify-center p-4">
+            <div className="flex min-h-0 w-full flex-1 items-center justify-center p-4">
               <img
                 src={mediaSrc}
                 alt={asset.title}
@@ -252,7 +255,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
               />
             </div>
           ) : previewKind === 'audio' ? (
-            <div className="flex w-full flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+            <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
               <Music className="h-20 w-20 text-violet-300" />
               <h3 className="text-lg font-bold text-white max-w-md">{asset.title}</h3>
               <audio
@@ -272,7 +275,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
               className="min-h-0 w-full flex-1 border-0 bg-white"
             />
           ) : (
-            <div className="flex flex-col items-center justify-center gap-4 p-8 text-center">
+            <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-4 overflow-y-auto p-8 text-center">
               {asset.title.endsWith('.zip') || asset.title.endsWith('.rar') ? (
                 <FileArchive className="h-20 w-20 text-amber-400" />
               ) : asset.title.endsWith('.aep') || asset.title.endsWith('.c4d') ? (
@@ -289,7 +292,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                   type="button"
                   onClick={handleDownload}
                   aria-label={`تحميل الملف: ${asset.title}`}
-                  className="flex items-center gap-2 rounded-xl bg-studio-blue px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-glow transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
+                  className="flex items-center gap-2 rounded-xl bg-studio-blue px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-subtle transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
                 >
                   <Download className="h-4 w-4" />
                   <span>تحميل الملف عبر الرابط المحمي</span>
@@ -303,19 +306,19 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
           )}
 
           {/* Bottom Overlay Action Bar on Media Player */}
-          <div className="w-full flex items-center justify-between border-t border-white/5 bg-studio-card/80 px-5 py-3 backdrop-blur-md">
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-white truncate max-w-[200px] sm:max-w-xs">
+          <div className="w-full flex items-center justify-between gap-2 border-t border-white/5 bg-studio-card/80 px-5 py-3 backdrop-blur-md">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="min-w-0 truncate text-xs font-semibold text-white">
                 {asset.title}
               </span>
               {allowFeedback && asset.version && (
-                <span className="rounded bg-black/60 px-2 py-0.5 text-[10px] font-bold text-studio-gold border border-white/10">
+                <span className="shrink-0 rounded bg-black/60 px-2 py-0.5 text-[10px] font-bold text-studio-gold border border-white/10">
                   {asset.version}
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {/* Approval Toggle */}
               {allowFeedback && (
                 <ApprovalBadge
@@ -343,12 +346,14 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
               <button
                 type="button"
                 onClick={handleShare}
-                aria-label={`مشاركة رابط الصفحة المحمية للملف: ${asset.title}`}
+                aria-label={linkCopied ? 'تم نسخ الرابط' : `مشاركة رابط الصفحة المحمية للملف: ${asset.title}`}
                 className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-studio-surface px-3 py-1.5 text-xs text-white hover:bg-white/10 transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
                 title="مشاركة رابط الصفحة المحمية"
               >
-                <Share2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">مشاركة</span>
+                {linkCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share2 className="h-3.5 w-3.5" />}
+                <span aria-live="polite" className={linkCopied ? undefined : 'hidden sm:inline'}>
+                  {linkCopied ? 'تم النسخ' : 'مشاركة'}
+                </span>
               </button>
             </div>
           </div>
@@ -356,9 +361,9 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
 
         {/* Comments & Review Sidebar */}
         {allowFeedback && (
-          <div className="flex w-full flex-col border-t border-white/10 bg-studio-card lg:w-96 lg:border-t-0 lg:border-r">
+          <div className="flex h-1/2 min-h-0 w-full flex-col border-t border-white/10 bg-studio-card lg:h-auto lg:w-96 lg:border-t-0 lg:border-r">
           {/* Comments Header */}
-          <div className="flex items-center justify-between border-b border-white/5 px-5 py-4">
+          <div className="flex items-center justify-between border-b border-white/5 px-5 py-4 lg:pl-14">
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-studio-blue-glow" />
               <h4 className="text-sm font-bold text-white">الملاحظات والمراجعة</h4>
@@ -374,7 +379,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
               <div className="flex h-36 flex-col items-center justify-center text-center text-studio-text-muted">
                 <MessageSquare className="h-8 w-8 opacity-30 mb-2" />
                 <p className="text-xs">لا توجد ملاحظات حتى الآن</p>
-                <p className="text-[11px] text-studio-text-muted/70 mt-1">
+                <p className="text-[11px] text-studio-text-muted mt-1">
                   كن أول من يكتب تعليقاً أو يضيف ملاحظة توقيت
                 </p>
               </div>
@@ -450,7 +455,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                 }}
                 placeholder={viewerName ? `أضف ملاحظتك باسم "${viewerName}"...` : 'أضف ملاحظتك...'}
                 rows={2}
-                className="w-full resize-none rounded-xl border border-white/10 bg-studio-card p-3 text-xs text-white placeholder-studio-text-muted outline-none transition focus:border-studio-blue focus:ring-1 focus:ring-studio-blue focus-visible:ring-2 focus-visible:ring-studio-blue"
+                className="w-full resize-none rounded-xl border border-white/10 bg-studio-card p-3 text-base sm:text-xs text-white placeholder-studio-text-muted outline-none transition focus:border-studio-blue focus:ring-1 focus:ring-studio-blue focus-visible:ring-2 focus-visible:ring-studio-blue"
               />
 
               <div className="flex items-center justify-between gap-2">
@@ -474,7 +479,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
                   type="submit"
                   disabled={!commentText.trim() || isSubmittingComment}
                   aria-label="إرسال الملاحظة"
-                  className="flex items-center gap-1.5 rounded-lg bg-studio-blue px-4 py-1.5 text-xs font-semibold text-white shadow-md shadow-studio-blue/20 hover:bg-studio-blue-glow transition disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
+                  className="flex items-center gap-1.5 rounded-lg bg-studio-blue px-4 py-1.5 text-xs font-semibold text-white shadow-md shadow-studio-blue/20 hover:bg-studio-blue-subtle transition disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
                 >
                   <Send className="h-3 w-3 -scale-x-100" />
                   <span>{isSubmittingComment ? 'جارٍ الإرسال...' : 'إرسال'}</span>

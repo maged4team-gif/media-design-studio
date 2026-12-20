@@ -15,3 +15,8 @@ export const ALLOWED_UPLOAD_EXTENSIONS = new Set([
 ]);
 
 export const UPLOAD_ACCEPT_ATTRIBUTE = Array.from(ALLOWED_UPLOAD_EXTENSIONS, (ext) => `.${ext}`).join(',');
+
+export function getFileExtension(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  return dot < 0 ? '' : filename.slice(dot + 1).toLowerCase();
+}

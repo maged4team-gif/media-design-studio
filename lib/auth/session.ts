@@ -156,8 +156,7 @@ export async function getClientSession(
     }
   } else if (token.includes('=')) {
     // Parse cookie header format: client_session_slug=...
-    const match = token.match(new RegExp(`(?:^|;\\s*)client_session_${slug}=([^;]*)`));
-    token = match ? decodeURIComponent(match[1]) : undefined;
+    token = readCookie(token, `client_session_${slug}`);
   }
 
   if (!token) return null;
@@ -226,11 +225,24 @@ export async function setAdminSession() {
   });
 }
 
+/** Plain parsing: cookie names can contain a request-supplied slug, so no RegExp is built from them. */
+function readCookie(cookieHeader: string, cookieName: string): string | undefined {
+  for (const part of cookieHeader.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0 || part.slice(0, separator).trim() !== cookieName) continue;
+    try {
+      return decodeURIComponent(part.slice(separator + 1).trim());
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export function extractCookieFromRequest(req: Request, cookieName: string): string | undefined {
   const cookieHeader = req.headers.get('cookie');
   if (!cookieHeader) return undefined;
-  const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${cookieName}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : undefined;
+  return readCookie(cookieHeader, cookieName);
 }
 
 export async function getAdminSession(cookieOrTokenOverride?: string): Promise<boolean> {

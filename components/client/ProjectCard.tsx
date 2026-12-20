@@ -26,6 +26,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, slug }) => {
                 : `/api/media/cover/${project.id}?slug=${slug}`)
             }
             alt={project.title}
+            loading="lazy"
+            decoding="async"
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
           />
         ) : (

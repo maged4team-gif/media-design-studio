@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { dataService } from '@/lib/data/service';
 import { getClientSession } from '@/lib/auth/session';
 import { resolveLinkBranding, visibleViewerName } from '@/lib/branding';
-import { isLinkExpired } from '@/lib/link-controls';
+import { isLinkExpired, linkAllowsDownload } from '@/lib/link-controls';
 import { LinkExpiredNotice } from './LinkExpiredNotice';
 import { PasswordGate } from './PasswordGate';
 import { ClientHomeView } from './ClientHomeView';
@@ -22,7 +22,7 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
   const link = await getClientLink(slug);
-  return buildClientMetadata(link && link.enabled ? link : null);
+  return buildClientMetadata(link);
 }
 
 export default async function ClientSlugPage({ params }: PageProps) {
@@ -48,13 +48,9 @@ export default async function ClientSlugPage({ params }: PageProps) {
     return <PasswordGate viewerName={viewerName} slug={slug} isPublic={!link.has_password} branding={branding} />;
   }
 
-  // 3. Fetch only the projects assigned to this access link safely
-  let projects: any[] = [];
-  try {
-    projects = await dataService.getProjectsForClient(link.id);
-  } catch (err) {
-    console.error('Failed to get projects for client:', err);
-  }
+  // 3. Fetch only the projects assigned to this access link. A failure reaches error.tsx:
+  // showing an empty list would tell the recipient that nothing is shared with them.
+  const projects = await dataService.getProjectsForClient(link.id);
 
   return (
     <ClientHomeView
@@ -62,6 +58,7 @@ export default async function ClientSlugPage({ params }: PageProps) {
       slug={slug}
       projects={projects}
       branding={branding}
+      allowDownload={linkAllowsDownload(link)}
     />
   );
 }

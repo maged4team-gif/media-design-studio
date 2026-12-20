@@ -69,6 +69,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'يرجى إدخال كلمة مرور الإدارة' }, { status: 400 });
     }
 
+    // Re-checked after reading the body: this check, the verification and the
+    // recording below run in one tick, so parallel guesses cannot outrun the limit
+    if (!checkRateLimit(rateLimitKey, 5, 15 * 60 * 1000).allowed || !checkRateLimit(ADMIN_GLOBAL_RATE_KEY, 20, 15 * 60 * 1000).allowed) {
+      return NextResponse.json({ error: 'تم تجاوز الحد المسموح من محاولات الدخول. يرجى المحاولة لاحقاً.' }, { status: 429 });
+    }
+
     // 4. Strict Constant-Time Password Verification
     if (!verifyAdminPassword(password)) {
       recordRateLimitAttempt(rateLimitKey);

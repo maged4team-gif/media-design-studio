@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getAdminSession, extractCookieFromRequest } from '@/lib/auth/session';
 import { verifyRequestOrigin } from '@/lib/auth/csrf';
 import { dataService } from '@/lib/data/service';
+import { ALLOWED_UPLOAD_EXTENSIONS, getFileExtension } from '@/lib/upload/file-types';
 import {
   getFileMetadata,
   moveDriveFile,
@@ -61,6 +62,21 @@ export async function POST(req: Request) {
         { error: 'الملف محذوف في سلة محذوفات Google Drive ولا يمكن تسجيله' },
         { status: 400 }
       );
+    }
+
+    // Checked first: a file that is already registered must never be moved between folders
+    // Global Idempotent check (including hidden and all-project assets)
+    const existingByDriveId = await dataService.getAssetByDriveFileId(fileId);
+    if (existingByDriveId) {
+      return NextResponse.json({
+        success: true,
+        asset: existingByDriveId,
+        idempotent: true,
+      });
+    }
+
+    if (!ALLOWED_UPLOAD_EXTENSIONS.has(getFileExtension(String(metadata.name || title)))) {
+      return NextResponse.json({ error: 'نوع الملف غير مسموح به' }, { status: 400 });
     }
 
     // Strictly enforce parent folder match: Reject if project folder ID is missing or parent does not match
@@ -130,16 +146,6 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-    }
-
-    // 2. Global Idempotent check (including hidden and all-project assets)
-    const existingByDriveId = await dataService.getAssetByDriveFileId(fileId);
-    if (existingByDriveId) {
-      return NextResponse.json({
-        success: true,
-        asset: existingByDriveId,
-        idempotent: true,
-      });
     }
 
     // 3. Extract reliable file size, mime, and file type from trusted Drive metadata

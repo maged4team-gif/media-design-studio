@@ -15,6 +15,8 @@ interface ClientHomeViewProps {
   slug: string;
   projects: Project[];
   branding?: LinkBranding;
+  /** false on view-only links: the page copy does not promise downloads. */
+  allowDownload?: boolean;
 }
 
 export const ClientHomeView: React.FC<ClientHomeViewProps> = ({
@@ -22,6 +24,7 @@ export const ClientHomeView: React.FC<ClientHomeViewProps> = ({
   slug,
   projects,
   branding = resolveLinkBranding(null),
+  allowDownload = true,
 }) => {
   const isStudio = branding.mode === 'studio';
   const footerText = buildClientFooterText(branding, 'استوديو التصميم • جميع الحقوق محفوظة');
@@ -101,7 +104,9 @@ export const ClientHomeView: React.FC<ClientHomeViewProps> = ({
           <p className="text-sm text-studio-text-secondary max-w-2xl">
             {isStudio
               ? 'استعرض مسار تنفيذ هويات القنوات والباقات التلفزيونية، شاهد العروض، وشارك ملاحظاتك واعتماداتك بسهولة وسرعة.'
-              : 'اختر مشروعاً لاستعراض ملفاته ومشاهدتها وتحميلها.'}
+              : allowDownload
+              ? 'اختر مشروعاً لاستعراض ملفاته ومشاهدتها وتحميلها.'
+              : 'اختر مشروعاً لاستعراض ملفاته ومشاهدتها.'}
           </p>
         </div>
 
@@ -111,6 +116,11 @@ export const ClientHomeView: React.FC<ClientHomeViewProps> = ({
             {filteredProjects.map((project) => (
               <ProjectCard key={project.id} project={project} slug={slug} />
             ))}
+          </div>
+        ) : projects.length === 0 && !searchQuery.trim() ? (
+          <div className="flex min-h-[350px] flex-col items-center justify-center rounded-2xl border border-white/5 bg-studio-surface/40 p-8 text-center">
+            <FolderKanban className="h-16 w-16 text-studio-text-muted opacity-40 mb-3" />
+            <h3 className="text-lg font-bold text-white">لا توجد ملفات مشتركة معك حالياً</h3>
           </div>
         ) : (
           <div className="flex min-h-[350px] flex-col items-center justify-center rounded-2xl border border-white/5 bg-studio-surface/40 p-8 text-center">

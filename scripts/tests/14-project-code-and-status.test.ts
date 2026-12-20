@@ -1,3 +1,5 @@
+process.env.DATA_MODE = 'demo';
+
 import assert from 'assert';
 import {
   dataService,

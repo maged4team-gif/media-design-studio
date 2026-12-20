@@ -188,10 +188,11 @@ export function NewProjectView() {
 
             {/* اسم المشروع */}
             <div>
-              <label className="block text-xs font-semibold text-white mb-2">
+              <label htmlFor="new-project-title" className="block text-xs font-semibold text-white mb-2">
                 اسم المشروع <span className="text-red-400">*</span>
               </label>
               <input
+                id="new-project-title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -203,11 +204,12 @@ export function NewProjectView() {
 
             {/* صورة الغلاف */}
             <div>
-              <label className="block text-xs font-semibold text-white mb-2">
+              <label htmlFor="new-project-cover-url" className="block text-xs font-semibold text-white mb-2">
                 صورة الغلاف (رابط أو رفع ملف)
               </label>
               <div className="flex flex-col sm:flex-row gap-3">
                 <input
+                  id="new-project-cover-url"
                   type="text"
                   value={coverUrl}
                   onChange={(e) => {
@@ -217,7 +219,7 @@ export function NewProjectView() {
                   placeholder="https://... أو قم برفع صورة"
                   className="flex-1 rounded-xl border border-white/10 bg-studio-surface px-4 py-2.5 text-sm text-white placeholder-studio-text-muted outline-none transition focus:border-studio-blue"
                 />
-                <label className="flex items-center justify-center gap-2 cursor-pointer rounded-xl border border-white/10 bg-studio-surface px-4 py-2.5 text-xs font-semibold text-studio-text-secondary hover:bg-studio-card hover:text-white transition">
+                <label className="relative flex items-center justify-center gap-2 cursor-pointer rounded-xl border border-white/10 bg-studio-surface px-4 py-2.5 text-xs font-semibold text-studio-text-secondary hover:bg-studio-card hover:text-white focus-within:ring-2 focus-within:ring-studio-blue transition">
                   <Upload className="h-4 w-4 text-studio-blue-glow" />
                   <span>{uploadingCover ? 'جارٍ الرفع...' : 'رفع صورة'}</span>
                   <input
@@ -225,7 +227,7 @@ export function NewProjectView() {
                     accept="image/*"
                     onChange={handleCoverUpload}
                     disabled={uploadingCover}
-                    className="hidden"
+                    className="sr-only"
                   />
                 </label>
               </div>
@@ -248,10 +250,11 @@ export function NewProjectView() {
 
             {/* وصف مختصر (optional) */}
             <div>
-              <label className="block text-xs font-semibold text-white mb-2">
+              <label htmlFor="new-project-description" className="block text-xs font-semibold text-white mb-2">
                 وصف مختصر (اختياري)
               </label>
               <textarea
+                id="new-project-description"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="نبذة موجزة عن نطاق العمل الفني والمخرجات..."
@@ -263,10 +266,11 @@ export function NewProjectView() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               {/* حالة المشروع الأولية */}
               <div>
-                <label className="block text-xs font-semibold text-white mb-2">
+                <label htmlFor="new-project-status" className="block text-xs font-semibold text-white mb-2">
                   حالة المشروع الأولية
                 </label>
                 <select
+                  id="new-project-status"
                   value={status}
                   onChange={(e) => setStatus(e.target.value as ProjectStatus)}
                   className="w-full rounded-xl border border-white/10 bg-studio-surface px-4 py-2.5 text-sm text-white outline-none transition focus:border-studio-blue cursor-pointer"
@@ -284,10 +288,11 @@ export function NewProjectView() {
 
               {/* التصنيف (optional) */}
               <div>
-                <label className="block text-xs font-semibold text-white mb-2">
+                <label htmlFor="new-project-category" className="block text-xs font-semibold text-white mb-2">
                   التصنيف (اختياري)
                 </label>
                 <input
+                  id="new-project-category"
                   type="text"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
@@ -316,11 +321,12 @@ export function NewProjectView() {
                 {showProgress && (
                   <div className="pt-2 border-t border-white/5 space-y-2">
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs font-semibold text-studio-text-secondary">نسبة الإنجاز الأولية (0–100%)</label>
+                      <label htmlFor="new-project-progress" className="text-xs font-semibold text-studio-text-secondary">نسبة الإنجاز الأولية (0–100%)</label>
                       <span className="text-xs font-mono font-bold text-studio-gold">{progress}%</span>
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        id="new-project-progress"
                         type="range"
                         min="0"
                         max="100"
@@ -334,6 +340,7 @@ export function NewProjectView() {
                         max="100"
                         value={progress}
                         onChange={(e) => setProgress(Math.min(100, Math.max(0, Number(e.target.value))))}
+                        aria-label="نسبة الإنجاز الأولية"
                         className="w-16 rounded-lg border border-white/10 bg-studio-surface p-1.5 text-center text-xs font-mono text-white"
                       />
                     </div>
@@ -434,7 +441,7 @@ export function NewProjectView() {
               <button
                 type="submit"
                 disabled={saving || !title.trim()}
-                className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-glow px-6 py-2.5 text-xs font-semibold text-white shadow-lg shadow-studio-blue/30 transition disabled:opacity-50"
+                className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-subtle px-6 py-2.5 text-xs font-semibold text-white shadow-lg shadow-studio-blue/30 transition disabled:opacity-50"
               >
                 {saving ? (
                   <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />

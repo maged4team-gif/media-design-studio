@@ -5,6 +5,8 @@ import { extractCookieFromRequest } from '@/lib/auth/session';
 import { verifyRequestOrigin } from '@/lib/auth/csrf';
 import { HIDDEN_VIEWER_LABEL } from '@/lib/branding';
 
+const MAX_COMMENT_LENGTH = 2000;
+
 export async function POST(req: Request) {
   // 1. CSRF Verification
   if (!verifyRequestOrigin(req)) {
@@ -16,6 +18,9 @@ export async function POST(req: Request) {
 
     if (!assetId || !slug || !body || typeof body !== 'string' || !body.trim()) {
       return NextResponse.json({ error: 'بيانات الملاحظة غير مكتملة' }, { status: 400 });
+    }
+    if (body.length > MAX_COMMENT_LENGTH) {
+      return NextResponse.json({ error: 'الملاحظة أطول من الحد المسموح (2000 حرف)' }, { status: 400 });
     }
 
     // 2. Strict Unified Server-Side Authorization Check:
@@ -53,7 +58,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error('Comment submission error:', error);
     return NextResponse.json(
-      { error: error?.message || 'تعذر حفظ الملاحظة على الخادم' },
+      { error: 'تعذر حفظ الملاحظة. يرجى المحاولة مرة أخرى.' },
       { status: 500 }
     );
   }

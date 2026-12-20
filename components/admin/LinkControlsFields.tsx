@@ -119,7 +119,7 @@ export const LinkControlsFields: React.FC<LinkControlsFieldsProps> = ({ idPrefix
         </label>
         {!value.allowDownload && (
           <p className="mt-2 text-[10px] leading-relaxed text-studio-text-muted">
-            هذا يمنع التحميل العادي من الصفحة، لكنه لا يمنع تصوير الشاشة أو أدوات التنزيل المتخصصة. لا تعتمد عليه وحده مع الملفات الحساسة جداً.
+            هذا يمنع التحميل العادي من الصفحة، لكنه لا يمنع تصوير الشاشة أو أدوات التحميل المتخصصة. لا تعتمد عليه وحده مع الملفات الحساسة جداً.
           </p>
         )}
       </div>

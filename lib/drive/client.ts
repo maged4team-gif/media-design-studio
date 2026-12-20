@@ -485,6 +485,19 @@ export async function getValidAccessToken(options?: { forceRefresh?: boolean }):
     return inMemoryAccessToken;
   }
 
+  // A page of thumbnails asks at once: share one refresh instead of one per request
+  if (!accessTokenRefresh) {
+    accessTokenRefresh = refreshAccessToken(now).finally(() => {
+      accessTokenRefresh = null;
+    });
+  }
+  return accessTokenRefresh;
+}
+
+let accessTokenRefresh: Promise<string> | null = null;
+
+async function refreshAccessToken(now: number): Promise<string> {
+
   const { clientId, clientSecret, refreshToken: envRefreshToken } = getRuntimeDriveConfig();
 
   // Primary: Load decrypted credentials from Supabase persistent store
@@ -534,6 +547,7 @@ export async function ensureArchiveRootFolder(): Promise<string> {
   const customRootId = storedCreds?.rootFolderId || process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
 
   if (customRootId && customRootId.trim()) {
+    let transientRootCheckStatus = 0;
     try {
       const checkRes = await fetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(customRootId.trim())}?fields=id,trashed`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -543,6 +557,12 @@ export async function ensureArchiveRootFolder(): Promise<string> {
         if (!folderData.trashed) {
           return folderData.id;
         }
+      } else if (checkRes.status !== 404) {
+        // Rate limit or outage says nothing about the folder: never replace the archive root over it
+        transientRootCheckStatus = checkRes.status;
+      }
+      if (transientRootCheckStatus) {
+        throw new Error(`DRIVE_TEMPORARY_ERROR: Could not verify the archive folder (HTTP ${transientRootCheckStatus}).`);
       }
       // If folder not found in account (404) or trashed, clear invalid root ID
       delete process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
@@ -931,7 +951,7 @@ export async function getDriveThumbnailStream(
         status: res.status,
         headers: {
           'Content-Type': res.headers.get('content-type') || 'image/jpeg',
-          'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+          'Cache-Control': 'private, max-age=86400',
         },
         body: res.body,
       };
@@ -948,7 +968,7 @@ export async function getDriveThumbnailStream(
         status: fallbackRes.status,
         headers: {
           'Content-Type': fallbackRes.headers.get('content-type') || 'image/jpeg',
-          'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+          'Cache-Control': 'private, max-age=86400',
         },
         body: fallbackRes.body,
       };

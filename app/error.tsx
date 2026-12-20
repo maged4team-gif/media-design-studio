@@ -36,7 +36,7 @@ export default function GlobalError({
         <div className="flex flex-col gap-3">
           <button
             onClick={() => reset()}
-            className="flex items-center justify-center gap-2 w-full rounded-xl bg-studio-blue hover:bg-studio-blue-glow px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 transition"
+            className="flex items-center justify-center gap-2 w-full rounded-xl bg-studio-blue hover:bg-studio-blue-subtle px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 transition"
           >
             <RefreshCw className="h-4 w-4" />
             <span>إعادة المحاولة</span>

@@ -16,6 +16,8 @@ import {
   type LinkControlsState,
 } from '@/components/admin/LinkControlsFields';
 import { isLinkExpired, linkAllowsDownload } from '@/lib/link-controls';
+import { ErrorBanner } from '@/components/shared/ErrorBanner';
+import { useEscapeKey } from '@/components/shared/useEscapeKey';
 import {
   Link2,
   PlusCircle,
@@ -54,6 +56,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
   const [controls, setControls] = useState<LinkControlsState>(DEFAULT_LINK_CONTROLS);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Copy Feedback State
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
@@ -77,6 +80,13 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
   const [editControls, setEditControls] = useState<LinkControlsState>(DEFAULT_LINK_CONTROLS);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
+
+  useEscapeKey(showCreateModal, () => {
+    if (!saving) setShowCreateModal(false);
+  });
+  useEscapeKey(Boolean(editingLink), () => {
+    if (!editSaving) setEditingLink(null);
+  });
 
   const handleOpenEditModal = (link: AccessLink & { project_ids: string[] }) => {
     setEditingLink(link);
@@ -320,25 +330,40 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
   const handleDeleteLink = async (id: string, name: string) => {
     if (!confirm(`هل أنت متأكد من حذف رابط العميل "${name}"؟`)) return;
 
-    const res = await fetch(`/api/admin/links/${id}`, { method: 'DELETE' });
-    if (res.ok) {
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/admin/links/${id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        setActionError(data.error || 'تعذر حذف الرابط');
+        return;
+      }
       setLinks((prev) => prev.filter((l) => l.id !== id));
+    } catch {
+      setActionError('حدث خطأ في الاتصال بالخادم');
     }
   };
 
   // Toggle enabled
   const handleToggleEnabled = async (link: AccessLink & { project_ids: string[] }) => {
     const nextVal = !link.enabled;
-    const res = await fetch(`/api/admin/links/${link.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: nextVal }),
-    });
-
-    if (res.ok) {
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/admin/links/${link.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: nextVal }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        setActionError(data.error || 'تعذر تغيير حالة الرابط');
+        return;
+      }
       setLinks((prev) =>
         prev.map((l) => (l.id === link.id ? { ...l, enabled: nextVal } : l))
       );
+    } catch {
+      setActionError('حدث خطأ في الاتصال بالخادم');
     }
   };
 
@@ -347,6 +372,8 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
       <AdminNavbar />
 
       <main className="mx-auto flex-1 w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        {actionError && <ErrorBanner message={actionError} onDismiss={() => setActionError(null)} />}
+
         {/* Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-8">
           <div>
@@ -359,7 +386,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
           <button
             type="button"
             onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-glow px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 transition"
+            className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-subtle px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 transition"
           >
             <PlusCircle className="h-4 w-4" />
             <span>+ رابط عميل جديد</span>
@@ -441,7 +468,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                               {revealedPasswords[link.id] ? link.password_plain : '••••••••'}
                             </span>
                           ) : (
-                            <span className="text-[10px] text-amber-400 font-medium" title="تم إنشاؤها قبل دعم عرض كلمة السر">
+                            <span className="text-[10px] text-amber-400 font-medium" title="تم إنشاؤها قبل دعم عرض كلمة المرور">
                               مشفرة سابقاً
                             </span>
                           )}
@@ -455,6 +482,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                                 onClick={() => togglePasswordReveal(link.id)}
                                 className="rounded-lg p-1 text-studio-text-muted hover:bg-white/10 hover:text-white transition"
                                 title={revealedPasswords[link.id] ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                                aria-label={revealedPasswords[link.id] ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
                               >
                                 {revealedPasswords[link.id] ? (
                                   <EyeOff className="h-3.5 w-3.5" />
@@ -486,10 +514,10 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                               type="button"
                               onClick={() => handleOpenEditModal(link)}
                               className="flex items-center gap-1 rounded-lg bg-amber-500/20 hover:bg-amber-500 px-2 py-1 text-[10px] font-semibold text-amber-300 hover:text-black transition"
-                              title="تعيين كلمة سر جديدة لتظهر لك في البطاقة"
+                              title="تعيين كلمة مرور جديدة لتظهر لك في البطاقة"
                             >
                               <Pencil className="h-3 w-3" />
-                              <span>تعيين كلمة سر</span>
+                              <span>تعيين كلمة مرور</span>
                             </button>
                           )}
                         </div>
@@ -507,7 +535,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                           type="button"
                           onClick={() => handleOpenEditModal(link)}
                           className="flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/10 px-2 py-1 text-[10px] text-studio-text-secondary hover:text-white transition"
-                          title="تعديل الرابط وإضافة كلمة سر إن رغبت"
+                          title="تعديل الرابط وإضافة كلمة مرور إن رغبت"
                         >
                           <Pencil className="h-3 w-3" />
                           <span>تعديل</span>
@@ -539,7 +567,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                               <button
                                 type="button"
                                 onClick={() => handleCopyProjectLink(link.slug, p.id, p.title)}
-                                className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-semibold text-studio-blue-glow hover:bg-studio-blue/20 hover:text-white transition"
+                                className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] font-semibold text-studio-blue-glow hover:bg-studio-blue/20 hover:text-white transition"
                                 title={`نسخ رابط مباشر لمشروع "${p.title}"`}
                               >
                                 {isCopied ? (
@@ -609,6 +637,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                         onClick={() => handleOpenEditModal(link)}
                         className="rounded-lg p-2 text-studio-text-muted hover:bg-studio-surface hover:text-white transition"
                         title="تعديل الرابط وكلمة المرور والمشاريع"
+                        aria-label="تعديل الرابط وكلمة المرور والمشاريع"
                       >
                         <Pencil className="h-4 w-4" />
                       </button>
@@ -620,6 +649,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                         rel="noreferrer"
                         className="rounded-lg p-2 text-studio-text-muted hover:bg-studio-surface hover:text-white transition"
                         title="فتح الرابط في نافذة جديدة"
+                        aria-label="فتح الرابط في نافذة جديدة"
                       >
                         <ExternalLink className="h-4 w-4" />
                       </a>
@@ -630,6 +660,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                         onClick={() => handleDeleteLink(link.id, link.viewer_name)}
                         className="rounded-lg p-2 text-studio-text-muted hover:bg-red-500/10 hover:text-red-400 transition"
                         title="حذف الرابط"
+                        aria-label="حذف الرابط"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -648,7 +679,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
             </p>
             <button
               onClick={() => setShowCreateModal(true)}
-              className="mt-4 flex items-center gap-2 rounded-xl bg-studio-blue px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 hover:bg-studio-blue-glow transition"
+              className="mt-4 flex items-center gap-2 rounded-xl bg-studio-blue px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 hover:bg-studio-blue-subtle transition"
             >
               <PlusCircle className="h-4 w-4" />
               <span>+ إنشاء رابط عميل</span>
@@ -659,7 +690,12 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
         {/* Create Client Link Modal */}
         {showCreateModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in">
-            <div className="glass-card relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-white/10 p-6 sm:p-8 shadow-2xl">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="إنشاء رابط وصول عميل"
+              className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-white/10 bg-studio-surface p-6 sm:p-8 shadow-2xl"
+            >
               <h3 className="text-lg font-bold text-white mb-1">إنشاء رابط وصول عميل</h3>
               <p className="text-xs text-studio-text-secondary mb-6">
                 توليد رابط مخصص للعميل للوصول للمشاريع المصرح بها
@@ -705,7 +741,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                         <Globe className="h-4 w-4" />
                       </div>
                       <div>
-                        <span className="block text-xs font-bold text-white">رابط عام (بدون كلمة سر)</span>
+                        <span className="block text-xs font-bold text-white">رابط عام (بدون كلمة مرور)</span>
                         <span className="block text-[11px] text-studio-text-muted">
                           السماح للعميل بالدخول الفوري والتصفح مباشرة دون طلب كلمة مرور
                         </span>
@@ -732,19 +768,19 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                       type="text"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="مثال: 2580 أو أي كلمة سر"
+                      placeholder="مثال: 2580 أو أي كلمة مرور"
                       required={!isPublic}
                       aria-required={!isPublic}
                       className="w-full rounded-xl border border-white/10 bg-studio-surface px-3.5 py-2.5 text-xs text-white outline-none focus:border-studio-blue font-mono focus-visible:ring-2 focus-visible:ring-studio-blue"
                     />
                     <p className="mt-1 text-[11px] text-studio-text-muted">
-                      يتم تشفير كلمة المرور ولا تخزن كنص عادي (Bcrypt hash).
+                      تُحفظ كلمة المرور مشفرة، ويمكنك عرضها من هذه الصفحة.
                     </p>
                   </div>
                 ) : (
                   <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-[11px] text-amber-300/90 flex items-center gap-2">
                     <Globe className="h-4 w-4 flex-shrink-0 text-amber-400" />
-                    <span>هذا الرابط سيكون عاماً: يدخل العميل فوراً للمشاريع المحددة دون الحاجة لكلمة سر.</span>
+                    <span>هذا الرابط سيكون عاماً: يدخل العميل فوراً للمشاريع المحددة دون الحاجة لكلمة مرور.</span>
                   </div>
                 )}
 
@@ -771,10 +807,13 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                     {projects.map((proj) => {
                       const isSelected = selectedProjectIds.includes(proj.id);
                       return (
-                        <div
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isSelected}
                           key={proj.id}
                           onClick={() => handleToggleProject(proj.id)}
-                          className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-studio-card cursor-pointer transition text-xs"
+                          className="flex w-full items-center gap-2.5 p-1.5 rounded-lg hover:bg-studio-card cursor-pointer transition text-xs text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-blue"
                         >
                           {isSelected ? (
                             <CheckSquare className="h-4 w-4 text-studio-blue-glow flex-shrink-0" />
@@ -784,7 +823,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                           <span className={isSelected ? 'text-white font-semibold' : 'text-studio-text-secondary'}>
                             {proj.title}
                           </span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -802,7 +841,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                   <button
                     type="submit"
                     disabled={saving || !viewerName.trim() || (!isPublic && !password.trim())}
-                    className="flex items-center gap-1.5 rounded-xl bg-studio-blue hover:bg-studio-blue-glow px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/25 transition disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-xl bg-studio-blue hover:bg-studio-blue-subtle px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/25 transition disabled:opacity-50"
                   >
                     {saving ? 'جارٍ الإنشاء...' : 'توليد الرابط'}
                   </button>
@@ -815,7 +854,12 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
         {/* Edit Client Link Modal */}
         {editingLink && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in">
-            <div className="glass-card relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-white/10 p-6 sm:p-8 shadow-2xl">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="تعديل رابط العميل"
+              className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-white/10 bg-studio-surface p-6 sm:p-8 shadow-2xl"
+            >
               <div className="flex items-center justify-between mb-1">
                 <h3 className="text-lg font-bold text-white">تعديل رابط العميل</h3>
                 <span className="font-mono text-xs text-studio-text-muted">/p/{editingLink.slug}</span>
@@ -863,7 +907,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                         <Globe className="h-4 w-4" />
                       </div>
                       <div>
-                        <span className="block text-xs font-bold text-white">رابط عام (بدون كلمة سر)</span>
+                        <span className="block text-xs font-bold text-white">رابط عام (بدون كلمة مرور)</span>
                         <span className="block text-[11px] text-studio-text-muted">
                           السماح للعميل بالدخول الفوري دون طلب كلمة مرور
                         </span>
@@ -896,7 +940,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                     <p className="mt-1 text-[11px] text-studio-text-muted">
                       {editingLink.password_plain
                         ? `كلمة المرور المسجلة حالياً: ${editingLink.password_plain}`
-                        : 'عند كتابة كلمة سر جديدة هنا، سيتم حفظها وتظهر على الكرت لنسخها بسهولة في أي وقت.'}
+                        : 'عند كتابة كلمة مرور جديدة هنا، سيتم حفظها وتظهر على الكرت لنسخها بسهولة في أي وقت.'}
                     </p>
                   </div>
                 ) : (
@@ -929,10 +973,13 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                     {projects.map((proj) => {
                       const isSelected = editSelectedProjectIds.includes(proj.id);
                       return (
-                        <div
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isSelected}
                           key={proj.id}
                           onClick={() => handleToggleEditProject(proj.id)}
-                          className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-studio-card cursor-pointer transition text-xs"
+                          className="flex w-full items-center gap-2.5 p-1.5 rounded-lg hover:bg-studio-card cursor-pointer transition text-xs text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-blue"
                         >
                           {isSelected ? (
                             <CheckSquare className="h-4 w-4 text-studio-blue-glow flex-shrink-0" />
@@ -942,7 +989,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                           <span className={isSelected ? 'text-white font-semibold' : 'text-studio-text-secondary'}>
                             {proj.title}
                           </span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -960,7 +1007,7 @@ export const LinksManagerView: React.FC<LinksManagerViewProps> = ({ initialLinks
                   <button
                     type="submit"
                     disabled={editSaving || !editViewerName.trim()}
-                    className="flex items-center gap-1.5 rounded-xl bg-studio-blue hover:bg-studio-blue-glow px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/25 transition disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-xl bg-studio-blue hover:bg-studio-blue-subtle px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/25 transition disabled:opacity-50"
                   >
                     {editSaving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
                   </button>

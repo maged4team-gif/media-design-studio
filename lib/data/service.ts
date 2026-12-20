@@ -1,5 +1,5 @@
 import 'server-only';
-import { getServerSupabase, isServerSupabaseConfigured, isSupabaseHealthy, reportSupabaseFailure, reportSupabaseSuccess } from '@/lib/supabase/server';
+import { getServerSupabase, reportSupabaseFailure } from '@/lib/supabase/server';
 import { Project, Asset, AccessLink, Comment, Approval, StudioNotification, ProjectStatus } from '@/lib/supabase/database.types';
 import bcrypt from 'bcryptjs';
 import { sealLinkPassword, sealIfNeeded, isSealedLinkPassword, revealLinkPassword } from '@/lib/auth/link-password-vault';
@@ -410,7 +410,7 @@ const DEFAULT_SEED_DATA: LocalStore = {
       id: '30000000-0000-0000-0000-000000000001',
       viewer_name: 'أحمد',
       slug: 'x7K29AbC',
-      password_hash: bcrypt.hashSync('2580', 10),
+      password_hash: '$2a$10$EO/Qm2QDAJ0ieUk538yeiekdaABYiL8d6FhHEui1wYH1E0TUjf5Om', // demo seed only
       password_plain: '2580',
       enabled: true,
       session_version: 1,
@@ -458,21 +458,41 @@ const DEFAULT_SEED_DATA: LocalStore = {
   ],
 };
 
+/** DATA_MODE alone decides the data source. A database problem never switches it. */
 export function getDataMode(): 'supabase' | 'demo' {
   const dataMode = process.env.DATA_MODE;
+  if (dataMode === 'supabase' || dataMode === 'demo') return dataMode;
+  throw new Error("CONFIG_ERROR: DATA_MODE must be set to 'supabase' or 'demo'.");
+}
 
-  // 1. If Supabase is fully configured and healthy, use Supabase
-  if (isServerSupabaseConfigured() && isSupabaseHealthy()) {
-    return 'supabase';
+/** A failed database call. Its message carries the Postgres code for callers that handle specific ones. */
+export class DataStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DataStoreError';
   }
+}
 
-  // 2. If explicit demo mode or explicitly allowed
-  if (dataMode === 'demo' || process.env.ALLOW_DEMO === 'true') {
-    return 'demo';
+/**
+ * In Supabase mode a failed call must surface: it may never read as "not found"
+ * and a write may never report success. Demo mode keeps using the local store.
+ */
+function failSupabaseCall(err: any): void {
+  if (err instanceof DataStoreError) throw err;
+  reportSupabaseFailure(err);
+  if (process.env.DATA_MODE === 'supabase') {
+    const isSchemaError = err?.code === '42703' || err?.code === 'PGRST204';
+    throw new DataStoreError(
+      `${isSchemaError ? 'DB_SCHEMA_ERROR' : 'DB_ERROR'}: [${err?.code || 'unknown'}] ${err?.message || 'Database call failed'}`
+    );
   }
+}
 
-  // 3. Fallback gracefully to demo / local store so outages or unresolvable hosts never crash admin or client
-  return 'demo';
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Postgres rejects a malformed uuid with an error; for a lookup it simply means "no such row". */
+function isUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
 }
 
 declare global {
@@ -480,6 +500,14 @@ declare global {
 }
 
 function getLocalStore(): LocalStore {
+  // Supabase mode never reads seed or local data: reaching here means "no row"
+  if (getDataMode() === 'supabase') {
+    if (!getServerSupabase()) {
+      throw new Error('CONFIG_ERROR: DATA_MODE=supabase but the Supabase credentials are missing or invalid.');
+    }
+    return { projects: [], assets: [], access_links: [], comments: [], approvals: [] };
+  }
+
   if (globalThis.__mediaStudioLocalStore) {
     return globalThis.__mediaStudioLocalStore;
   }
@@ -564,6 +592,9 @@ function getLocalStore(): LocalStore {
 }
 
 function saveLocalStore(data: LocalStore): void {
+  if (getDataMode() === 'supabase') {
+    throw new DataStoreError('DB_ERROR: Refusing to save to the local store in Supabase mode.');
+  }
   globalThis.__mediaStudioLocalStore = data;
   try {
     const storeFile = getLocalStoreFile();
@@ -702,7 +733,6 @@ export async function resolveAssetPlaybackUrl(
             console.error(`Failed to generate signed URL for asset: ${targetPath}`, error);
             reportSupabaseFailure(error);
           } else {
-            reportSupabaseSuccess();
             return data.signedUrl;
           }
         } catch (err) {
@@ -747,7 +777,6 @@ export async function resolveProjectCoverUrl(project: Project, expiresInSeconds:
             console.error(`Failed to generate signed URL for cover: ${targetPath}`, error);
             reportSupabaseFailure(error);
           } else {
-            reportSupabaseSuccess();
             return data.signedUrl;
           }
         } catch (err) {
@@ -802,7 +831,6 @@ export async function resolveAssetThumbnailUrl(
             console.error(`Failed to generate signed URL for thumbnail: ${targetPath}`, error);
             reportSupabaseFailure(error);
           } else {
-            reportSupabaseSuccess();
             return data.signedUrl;
           }
         } catch (err) {
@@ -879,7 +907,8 @@ export async function isStoragePathReferenced(storagePath: string): Promise<{ re
           .select('*', { count: 'exact', head: true })
           .or(`storage_path.eq.${storagePath},file_url.eq.${storagePath}`);
 
-        if (!assetErr && assetCount && assetCount > 0) {
+        if (assetErr) throw assetErr;
+        if (assetCount && assetCount > 0) {
           return { referenced: true, reason: 'مستخدم كملف أصل رئيسي' };
         }
 
@@ -889,7 +918,8 @@ export async function isStoragePathReferenced(storagePath: string): Promise<{ re
           .select('*', { count: 'exact', head: true })
           .or(`thumbnail_storage_path.eq.${storagePath},thumbnail_url.eq.${storagePath}`);
 
-        if (!thumbErr && thumbCount && thumbCount > 0) {
+        if (thumbErr) throw thumbErr;
+        if (thumbCount && thumbCount > 0) {
           return { referenced: true, reason: 'مستخدم كمصغر لأصل' };
         }
 
@@ -899,14 +929,14 @@ export async function isStoragePathReferenced(storagePath: string): Promise<{ re
           .select('*', { count: 'exact', head: true })
           .or(`cover_storage_path.eq.${storagePath},cover_url.eq.${storagePath}`);
 
-        if (!coverErr && coverCount && coverCount > 0) {
+        if (coverErr) throw coverErr;
+        if (coverCount && coverCount > 0) {
           return { referenced: true, reason: 'مستخدم كغلاف لمشروع' };
         }
 
         return { referenced: false };
       } catch (err: any) {
-        reportSupabaseFailure(err);
-        console.warn('isStoragePathReferenced Supabase check failed, falling back to local check:', err?.message || err);
+        failSupabaseCall(err);
       }
     }
   }
@@ -1037,7 +1067,6 @@ export const dataService = {
           }
 
           if (!error && data) {
-            reportSupabaseSuccess();
             const hasPassword = Boolean(
               data.password_hash &&
               data.password_hash.trim() !== '' &&
@@ -1058,11 +1087,11 @@ export const dataService = {
               ...pickLinkControls(data),
             };
           } else if (error) {
-            reportSupabaseFailure(error);
+            failSupabaseCall(error);
             console.error('[Supabase Error] Failed to fetch access link by slug:', error.message);
           }
         } catch (err: any) {
-          reportSupabaseFailure(err);
+          failSupabaseCall(err);
           console.error('[Supabase Exception] Failed to query link by slug:', err?.message || err);
         }
       }
@@ -1113,7 +1142,6 @@ export const dataService = {
         }
 
         if (!error && data) {
-          reportSupabaseSuccess();
           const hasPassword = Boolean(
             data.password_hash &&
             data.password_hash.trim() !== '' &&
@@ -1126,11 +1154,11 @@ export const dataService = {
             has_password: hasPassword,
           };
         } else if (error) {
-          reportSupabaseFailure(error);
+          failSupabaseCall(error);
           console.warn('[Supabase Warning] Failed to fetch auth data for slug:', error.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] getAccessLinkAuthDataBySlug:', err?.message || err);
       }
     }
@@ -1181,7 +1209,6 @@ export const dataService = {
             .order('created_at', { ascending: false });
 
           if (!projErr && projects) {
-            reportSupabaseSuccess();
             const localSettings = getProjectSettingsMap();
             const mapped = projects.map((p) => {
               hydrateProjectSettings(p, localSettings);
@@ -1201,13 +1228,13 @@ export const dataService = {
 
             return mapped;
           } else if (projErr) {
-            reportSupabaseFailure(projErr);
+            failSupabaseCall(projErr);
           }
         } else if (linkErr) {
-          reportSupabaseFailure(linkErr);
+          failSupabaseCall(linkErr);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.error('[Supabase Exception] Failed to get client projects:', err?.message || err);
       }
     }
@@ -1231,6 +1258,7 @@ export const dataService = {
   async getProjectForClient(linkId: string, projectId: string): Promise<Project | null> {
     const supabase = getServerSupabase();
     if (supabase) {
+      if (!isUuid(projectId)) return null;
       try {
         const { data: linkProj, error: linkErr } = await supabase
           .from('access_link_projects')
@@ -1249,7 +1277,6 @@ export const dataService = {
             .maybeSingle();
 
           if (!projErr && project) {
-            reportSupabaseSuccess();
             const localSettings = getProjectSettingsMap();
             hydrateProjectSettings(project, localSettings);
             try {
@@ -1259,14 +1286,14 @@ export const dataService = {
             }
             return project;
           } else if (projErr) {
-            reportSupabaseFailure(projErr);
+            failSupabaseCall(projErr);
           }
         } else if (linkErr) {
-          reportSupabaseFailure(linkErr);
+          failSupabaseCall(linkErr);
           console.warn('[Supabase Warning] Failed to check project assignment:', linkErr.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] getProjectForClient:', err?.message || err);
       }
     }
@@ -1306,7 +1333,6 @@ export const dataService = {
 
         const { data, error } = await query;
         if (!error && data) {
-          reportSupabaseSuccess();
           const assets = (data || []) as Asset[];
           const driveMap = getAssetDriveMap();
 
@@ -1327,11 +1353,11 @@ export const dataService = {
 
           return assets;
         } else if (error) {
-          reportSupabaseFailure(error);
+          failSupabaseCall(error);
           console.error('[Supabase Error] Failed to fetch assets for project:', error.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.error('[Supabase Exception] Failed to query assets:', err?.message || err);
       }
     }
@@ -1368,6 +1394,7 @@ export const dataService = {
   async getAssetById(assetId: string): Promise<Asset | null> {
     const supabase = getServerSupabase();
     if (supabase) {
+      if (!isUuid(assetId)) return null;
       try {
         const { data, error } = await supabase
           .from('assets')
@@ -1376,7 +1403,6 @@ export const dataService = {
           .maybeSingle();
 
         if (!error && data) {
-          reportSupabaseSuccess();
           const asset = data as Asset;
           const driveMap = getAssetDriveMap();
           hydrateAssetDrive(asset, driveMap);
@@ -1384,11 +1410,11 @@ export const dataService = {
           asset.display_thumbnail_url = await resolveAssetThumbnailUrl(asset);
           return asset;
         } else if (error) {
-          reportSupabaseFailure(error);
+          failSupabaseCall(error);
           console.warn(`[Supabase Warning] Failed to fetch asset ${assetId}:`, error.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn(`[Supabase Exception] getAssetById:`, err?.message || err);
       }
     }
@@ -1423,14 +1449,13 @@ export const dataService = {
           .single();
 
         if (!error && data) {
-          reportSupabaseSuccess();
           return data as Comment;
         } else if (error) {
-          reportSupabaseFailure(error);
+          failSupabaseCall(error);
           console.warn('[Supabase Warning] Failed to insert comment:', error.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] addComment:', err?.message || err);
       }
     }
@@ -1481,14 +1506,13 @@ export const dataService = {
           .single();
 
         if (!error && data) {
-          reportSupabaseSuccess();
           return data as Approval;
         } else if (error) {
-          reportSupabaseFailure(error);
+          failSupabaseCall(error);
           console.warn('[Supabase Warning] Failed to update approval:', error.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] toggleApproval:', err?.message || err);
       }
     }
@@ -1572,10 +1596,10 @@ export const dataService = {
 
           return mapped;
         } else if (error) {
-          console.error('[Supabase Error] Failed to fetch all projects:', error.message);
+          failSupabaseCall(error);
         }
       } catch (err: any) {
-        console.error('[Supabase Exception] Failed to query projects:', err?.message || err);
+        failSupabaseCall(err);
       }
     }
 
@@ -1776,6 +1800,7 @@ export const dataService = {
   async getProjectById(id: string): Promise<Project | null> {
     const supabase = getServerSupabase();
     if (supabase) {
+      if (!isUuid(id)) return null;
       try {
         const { data, error } = await supabase.from('projects').select('*').eq('id', id).maybeSingle();
         if (!error && data) {
@@ -1789,10 +1814,10 @@ export const dataService = {
           }
           return proj;
         } else if (error) {
-          console.error(`[Supabase Error] Failed to fetch project ${id}:`, error.message);
+          failSupabaseCall(error);
         }
       } catch (err: any) {
-        console.error(`[Supabase Exception] Failed to query project ${id}:`, err?.message || err);
+        failSupabaseCall(err);
       }
     }
 
@@ -1858,7 +1883,6 @@ export const dataService = {
             .single();
 
           if (!resErr && resData) {
-            reportSupabaseSuccess();
             const localSettings = getProjectSettingsMap();
             hydrateProjectSettings(resData, localSettings);
             return {
@@ -1867,11 +1891,11 @@ export const dataService = {
               status: resData.status || initialStatus,
             };
           } else if (resErr) {
-            reportSupabaseFailure(resErr);
+            failSupabaseCall(resErr);
             console.warn('[Supabase Warning] createProject failed, falling back to local store:', resErr.message);
           }
         } catch (err: any) {
-          reportSupabaseFailure(err);
+          failSupabaseCall(err);
           console.warn('[Supabase Exception] createProject failed, falling back to local store:', err?.message || err);
         }
       }
@@ -1945,16 +1969,15 @@ export const dataService = {
             .maybeSingle();
 
           if (!resErr && resData) {
-            reportSupabaseSuccess();
             const localMap = getProjectSettingsMap();
             hydrateProjectSettings(resData, localMap);
             return resData;
           } else if (resErr) {
-            reportSupabaseFailure(resErr);
+            failSupabaseCall(resErr);
             console.warn('[Supabase Warning] updateProject failed, falling back to local store:', resErr.message);
           }
         } catch (err: any) {
-          reportSupabaseFailure(err);
+          failSupabaseCall(err);
           console.warn('[Supabase Exception] updateProject failed, falling back to local store:', err?.message || err);
         }
       }
@@ -2010,7 +2033,6 @@ export const dataService = {
             .maybeSingle();
 
           if (!error && data?.drive_folder_id) {
-            reportSupabaseSuccess();
             return { claimed: true, folderId: data.drive_folder_id };
           }
 
@@ -2020,7 +2042,7 @@ export const dataService = {
             return { claimed: false, folderId: fresh.drive_folder_id };
           }
         } catch (err: any) {
-          reportSupabaseFailure(err);
+          failSupabaseCall(err);
           console.warn('[Supabase Warning] claimProjectDriveFolder failed, falling back to local store:', err?.message || err);
         }
       }
@@ -2053,11 +2075,12 @@ export const dataService = {
 
     if (supabase) {
       try {
-        const { data: project } = await supabase
+        const { data: project, error: projectReadErr } = await supabase
           .from('projects')
           .select('id, title, cover_storage_path, cover_url, drive_folder_id, drive_cover_file_id')
           .eq('id', id)
           .maybeSingle();
+        if (projectReadErr) throw projectReadErr;
 
         if (project) {
           if (project.drive_folder_id) projectDriveFolderId = project.drive_folder_id;
@@ -2065,10 +2088,11 @@ export const dataService = {
           if (project.cover_storage_path) pathsToDelete.push(project.cover_storage_path);
         }
 
-        const { data: assets } = await supabase
+        const { data: assets, error: assetsReadErr } = await supabase
           .from('assets')
           .select('id, drive_file_id, storage_path, thumbnail_storage_path, thumbnail_url')
           .eq('project_id', id);
+        if (assetsReadErr) throw assetsReadErr;
 
         if (assets && assets.length > 0) {
           for (const a of assets) {
@@ -2079,7 +2103,7 @@ export const dataService = {
           }
         }
       } catch (err: any) {
-        console.warn('[Supabase Exception] deleteProject querying items:', err?.message || err);
+        failSupabaseCall(err);
       }
     }
 
@@ -2211,18 +2235,20 @@ export const dataService = {
         // 5. projects
         const { error: delErr } = await supabase.from('projects').delete().eq('id', id);
         if (!delErr) {
-          reportSupabaseSuccess();
         } else {
-          reportSupabaseFailure(delErr);
+          failSupabaseCall(delErr);
           console.warn('[Supabase Warning] deleteProject failed:', delErr.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] deleteProject:', err?.message || err);
       }
     }
 
     // Clean localStore & maps
+    if (getDataMode() === 'supabase') {
+      return true;
+    }
     store.projects = store.projects.filter((p) => p.id !== id);
     store.assets = store.assets.filter((a) => a.project_id !== id);
     if (assetIds.length > 0) {
@@ -2355,16 +2381,15 @@ export const dataService = {
           .single();
 
         if (!error && resCreated) {
-          reportSupabaseSuccess();
           const driveMap = getAssetDriveMap();
           hydrateAssetDrive(resCreated, driveMap);
           return resCreated as Asset;
         } else if (error) {
-          reportSupabaseFailure(error);
+          failSupabaseCall(error);
           console.warn('[Supabase Warning] createAsset failed, falling back to local store:', error.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] createAsset failed, falling back to local store:', err?.message || err);
       }
     }
@@ -2413,16 +2438,15 @@ export const dataService = {
           .maybeSingle();
 
         if (!error && resUpdated) {
-          reportSupabaseSuccess();
           const driveMap = getAssetDriveMap();
           hydrateAssetDrive(resUpdated, driveMap);
           return resUpdated as Asset;
         } else if (error) {
-          reportSupabaseFailure(error);
+          failSupabaseCall(error);
           console.warn('[Supabase Warning] updateAsset failed, falling back to local store:', error.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] updateAsset failed, falling back to local store:', err?.message || err);
       }
     }
@@ -2476,20 +2500,14 @@ export const dataService = {
 
         const { error: delErr } = await supabase.from('assets').delete().eq('id', id);
         if (!delErr) {
-          reportSupabaseSuccess();
-          const store = getLocalStore();
-          store.assets = store.assets.filter((a) => a.id !== id);
-          store.comments = store.comments.filter((c) => c.asset_id !== id);
-          store.approvals = store.approvals.filter((app) => app.asset_id !== id);
-          saveLocalStore(store);
           removeAssetDriveMapping(id);
           return true;
         } else {
-          reportSupabaseFailure(delErr);
+          failSupabaseCall(delErr);
           console.warn('[Supabase Warning] deleteAsset failed:', delErr.message);
         }
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] deleteAsset:', err?.message || err);
       }
     }
@@ -2508,11 +2526,12 @@ export const dataService = {
     if (supabase) {
       try {
         for (let i = 0; i < orderedIds.length; i++) {
-          await supabase.from('assets').update({ sort_order: i + 1 }).eq('id', orderedIds[i]);
+          const { error } = await supabase.from('assets').update({ sort_order: i + 1 }).eq('id', orderedIds[i]);
+          if (error) throw error;
         }
-        reportSupabaseSuccess();
+        return true;
       } catch (err: any) {
-        reportSupabaseFailure(err);
+        failSupabaseCall(err);
         console.warn('[Supabase Exception] reorderAssets:', err?.message || err);
       }
     }
@@ -2604,10 +2623,10 @@ export const dataService = {
       ...pickLinkControls(link),
           }));
         } else if (error) {
-          console.error('[Supabase Error] Failed to fetch access links:', error.message);
+          failSupabaseCall(error);
         }
       } catch (err: any) {
-        console.error('[Supabase Exception] Failed to query access links:', err?.message || err);
+        failSupabaseCall(err);
       }
     }
 
@@ -2737,11 +2756,11 @@ export const dataService = {
             ...pickLinkControls(insertPayload),
           };
         } else {
-          console.warn('[Supabase Warning] Failed to create access link via Supabase:', error?.message);
+          failSupabaseCall(error);
         }
       } catch (err: any) {
         if (String(err?.message || '').startsWith('MIGRATION_REQUIRED')) throw err;
-        console.warn('[Supabase Exception] Failed to create access link via Supabase:', err?.message || err);
+        failSupabaseCall(err);
       }
     }
 
@@ -2857,9 +2876,9 @@ export const dataService = {
           return true;
         }
 
-        console.warn('[Supabase RPC Warning] Stored procedure update_access_link_atomic failed:', rpcErr.message);
+        failSupabaseCall(rpcErr);
       } catch (err: any) {
-        console.warn('[Supabase Exception] Failed to update access link via Supabase:', err?.message || err);
+        failSupabaseCall(err);
       }
     }
 
@@ -2910,9 +2929,9 @@ export const dataService = {
       try {
         const { error } = await supabase.from('access_links').delete().eq('id', id);
         if (!error) return true;
-        console.warn('[Supabase Warning] Failed to delete link:', error.message);
+        failSupabaseCall(error);
       } catch (err: any) {
-        console.warn('[Supabase Exception] Failed to delete link:', err?.message || err);
+        failSupabaseCall(err);
       }
     }
 

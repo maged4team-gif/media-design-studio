@@ -24,8 +24,7 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug, projectId } = await params;
   const link = await getClientLink(slug);
-  if (!link || !link.enabled) return buildClientMetadata(null);
-  if (isLinkExpired(link)) return buildClientMetadata(link);
+  if (!link || !link.enabled || isLinkExpired(link)) return buildClientMetadata(link);
   const project = await getClientProject(link.id, projectId);
   return buildClientMetadata(link, project?.title);
 }
@@ -34,6 +33,7 @@ export default async function ClientProjectPage({ params, searchParams }: PagePr
   const { slug, projectId } = await params;
   const sp = searchParams ? await searchParams : {};
   const isDirect = sp.direct === 'true' || sp.direct === '1';
+  const sharedAssetId = typeof sp.asset === 'string' && sp.asset ? sp.asset : null;
 
   // 1. Verify access link safely
   const link = await getClientLink(slug);
@@ -57,11 +57,19 @@ export default async function ClientProjectPage({ params, searchParams }: PagePr
   // 3. Verify client session, session_version, and matching linkId
   const session = await getClientSession(slug);
   if (!session || session.sessionVersion !== link.session_version || session.linkId !== link.id) {
+    // A shared ?asset= link must still open that asset after the gate
+    const gateQuery = [
+      isDirect ? 'direct=true' : null,
+      sharedAssetId ? `asset=${encodeURIComponent(sharedAssetId)}` : null,
+    ]
+      .filter(Boolean)
+      .join('&');
+
     return (
       <PasswordGate
         viewerName={viewerName}
         slug={slug}
-        redirectTo={`/p/${slug}/projects/${projectId}${isDirect ? '?direct=true' : ''}`}
+        redirectTo={`/p/${slug}/projects/${projectId}${gateQuery ? `?${gateQuery}` : ''}`}
         projectTitle={project.title}
         isPublic={!link.has_password}
         branding={branding}

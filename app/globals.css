@@ -67,3 +67,17 @@
 .gold-glow {
   box-shadow: 0 0 20px -5px rgba(245, 158, 11, 0.3);
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .glass-card:hover {
+    transform: none;
+  }
+}

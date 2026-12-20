@@ -50,6 +50,9 @@ export async function PATCH(req: Request, { params }: RouteProps) {
       controls,
     });
 
+    if (!success) {
+      return NextResponse.json({ success: false, error: 'الرابط غير موجود' }, { status: 404 });
+    }
     return NextResponse.json({ success });
   } catch (error: any) {
     const mapped = mapLinkError(error);

@@ -143,7 +143,7 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({
                   type="button"
                   onClick={() => performLogin('')}
                   aria-label="إعادة محاولة الدخول المباشر"
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-blue py-3 px-4 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-glow transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-blue py-3 px-4 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-subtle transition focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
                 >
                   <span>إعادة المحاولة</span>
                   <ArrowLeft className="h-4 w-4" />
@@ -155,7 +155,7 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({
                 onClick={() => performLogin('')}
                 disabled={loading}
                 aria-label={`دخول مباشر إلى ${projectTitle || 'المشاريع'}`}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-blue py-3 px-4 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-glow transition disabled:opacity-90 focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-blue py-3 px-4 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-subtle transition disabled:opacity-90 focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
               >
                 {loading ? (
                   <>
@@ -221,7 +221,7 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({
               type="submit"
               disabled={loading || !password.trim()}
               aria-label={projectTitle ? `دخول إلى ${projectTitle}` : 'دخول للمشاريع'}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-blue py-3 px-4 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-glow transition disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-blue py-3 px-4 text-sm font-semibold text-white shadow-lg shadow-studio-blue/30 hover:bg-studio-blue-subtle transition disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-studio-blue focus-visible:outline-none"
             >
               {loading ? (
                 <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />

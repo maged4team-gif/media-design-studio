@@ -85,7 +85,7 @@ assert(html.includes('<iframe') && html.includes('#toolbar=0'), 'PDF opens insid
 html = lightbox(asset('voice.mp3', 'file', 'audio/mpeg'), false);
 assert(html.includes('<audio') && html.includes('nodownload') && !html.includes('تحميل الملف'), 'Audio plays inside the page without download');
 html = lightbox(asset('clip.mp4', 'video', 'video/mp4'), false);
-assert(html.includes('nodownload') && !html.includes('تنزيل الملف المباشر'), 'Video hides the player and fallback download controls');
+assert(html.includes('nodownload') && !html.includes('تحميل الملف المباشر'), 'Video hides the player and fallback download controls');
 html = lightbox(asset('clip.mp4', 'video', 'video/mp4'), true);
 assert(!html.includes('nodownload') && html.includes('تحميل'), 'Normal links keep video download');
 

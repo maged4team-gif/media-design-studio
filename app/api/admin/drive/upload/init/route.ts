@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getAdminSession, extractCookieFromRequest } from '@/lib/auth/session';
 import { verifyRequestOrigin } from '@/lib/auth/csrf';
 import { dataService } from '@/lib/data/service';
+import { ALLOWED_UPLOAD_EXTENSIONS, getFileExtension } from '@/lib/upload/file-types';
 import {
   isDriveConfigured,
   ensureArchiveRootFolder,
@@ -99,6 +100,10 @@ export async function POST(req: Request) {
 
     if (!filename || !mimeType || !projectId) {
       return NextResponse.json({ error: 'معطيات الرفع غير مكتملة (filename, mimeType, projectId مطلوبة)' }, { status: 400 });
+    }
+
+    if (!ALLOWED_UPLOAD_EXTENSIONS.has(getFileExtension(String(filename)))) {
+      return NextResponse.json({ error: 'نوع الملف غير مسموح به' }, { status: 400 });
     }
 
     const parsedSize = parseInt(fileSize, 10);

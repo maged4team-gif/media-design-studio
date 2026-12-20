@@ -38,7 +38,7 @@ export const AdminNavbar: React.FC = () => {
   return (
     <header className="sticky top-0 z-40 w-full border-b border-white/5 bg-studio-bg/95 backdrop-blur-xl">
       <div className="mx-auto max-w-7xl px-4 py-3.5 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           {/* Logo & Section Title */}
           <div className="flex items-center gap-3">
             <Link href="/admin" className="flex items-center gap-3">
@@ -58,14 +58,16 @@ export const AdminNavbar: React.FC = () => {
           </div>
 
           {/* Navigation Links */}
-          <nav className="flex items-center gap-1 sm:gap-2">
+          <nav className="flex w-full flex-wrap items-center gap-1 sm:gap-2 lg:w-auto">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = pathname === item.href;
+              const isActive =
+                pathname === item.href || (item.href === '/admin' && pathname.startsWith('/admin/projects'));
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={isActive ? 'page' : undefined}
                   className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                     isActive
                       ? 'bg-studio-blue text-white shadow-md shadow-studio-blue/25'
@@ -83,20 +85,22 @@ export const AdminNavbar: React.FC = () => {
               href="/api/admin/auth/google"
               className="flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-400 shadow-sm transition ml-2"
               title="ربط أو تجديد تفويض Google Drive"
+              aria-label="ربط أو تجديد تفويض Google Drive"
             >
               <Cloud className="h-4 w-4" />
               <span className="hidden lg:inline">ربط Google Drive</span>
             </a>
 
             {/* مركز التنبيهات والملاحظات */}
-            <div className="mx-1">
+            <div className="sm:mx-1">
               <NotificationsDropdown />
             </div>
 
             {/* + مشروع جديد */}
             <Link
               href="/admin/projects/new"
-              className="flex items-center gap-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-emerald-600/20 transition ml-1"
+              aria-label="مشروع جديد"
+              className="flex items-center gap-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-emerald-600/20 transition ml-1"
             >
               <PlusCircle className="h-4 w-4" />
               <span className="hidden sm:inline">+ مشروع جديد</span>
@@ -107,6 +111,7 @@ export const AdminNavbar: React.FC = () => {
               onClick={handleLogout}
               className="flex items-center gap-1.5 rounded-xl border border-white/5 bg-studio-surface px-3 py-2 text-xs text-studio-text-muted hover:bg-red-500/10 hover:border-red-500/20 hover:text-red-400 transition ml-1"
               title="تسجيل الخروج"
+              aria-label="تسجيل الخروج"
             >
               <LogOut className="h-4 w-4" />
               <span className="hidden md:inline">خروج</span>

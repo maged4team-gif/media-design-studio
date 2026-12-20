@@ -20,6 +20,7 @@ const CACHE_TTL_MS = 30 * 1000;
 const ROW_ID = 'primary';
 
 let cachedValidAfter = 0;
+let hasLoadedValidAfter = false;
 let cacheExpiresAt = 0;
 let warnedMissingTable = false;
 
@@ -31,7 +32,7 @@ function getLocalStateFile(): string {
 }
 
 function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
-  return Boolean(error && (error.code === '42P01' || error.code === 'PGRST205' || error.message?.includes('admin_security_state')));
+  return Boolean(error && (error.code === '42P01' || error.code === 'PGRST205'));
 }
 
 function getSupabaseOrThrowIfUnavailable() {
@@ -85,8 +86,11 @@ export async function getAdminSessionsValidAfter(): Promise<number> {
   if (cacheExpiresAt > Date.now()) return cachedValidAfter;
   try {
     cachedValidAfter = await loadValidAfter();
+    hasLoadedValidAfter = true;
   } catch (err: any) {
     console.error('[Admin Sessions] Could not read revocation state, keeping last known value:', err?.message || err);
+    // Nothing known yet: a revoked session must not be accepted during an outage
+    if (!hasLoadedValidAfter) return Number.MAX_SAFE_INTEGER;
   }
   cacheExpiresAt = Date.now() + CACHE_TTL_MS;
   return cachedValidAfter;

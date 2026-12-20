@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { Project, AccessLink, ProjectStatus, PROJECT_STATUS_LABELS, PROJECT_STATUS_COLORS } from '@/lib/supabase/database.types';
 import { AdminNavbar } from '@/components/admin/AdminNavbar';
 import { LinkIdentityQuickEdit } from '@/components/admin/LinkIdentityQuickEdit';
+import { useEscapeKey } from '@/components/shared/useEscapeKey';
+import { formatArabicFileCount } from '@/lib/utils/formatters';
 import {
   FolderKanban,
   PlusCircle,
@@ -91,6 +93,31 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
     message: string;
   } | null>(null);
 
+  useEscapeKey(Boolean(sharingProject), () => setSharingProject(null));
+  useEscapeKey(Boolean(deleteModalProjects), () => {
+    if (!isDeleting) {
+      setDeleteModalProjects(null);
+      setDeleteError(null);
+    }
+  });
+
+  // PATCH one project; any failure is shown in the action banner and returns false
+  const patchProject = async (projectId: string, patch: Partial<Project>, failureMessage: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/admin/projects/${projectId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) return true;
+      const data = await res.json().catch(() => null);
+      setActionBanner({ type: 'error', message: data?.error || failureMessage });
+    } catch {
+      setActionBanner({ type: 'error', message: 'تعذر الاتصال بالخادم. يرجى المحاولة مجدداً.' });
+    }
+    return false;
+  };
+
   const handleCopyText = async (text: string, key: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -126,13 +153,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
   // Toggle Visibility
   const handleToggleVisibility = async (project: Project) => {
     const nextVal = !project.is_visible;
-    const res = await fetch(`/api/admin/projects/${project.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_visible: nextVal }),
-    });
-
-    if (res.ok) {
+    if (await patchProject(project.id, { is_visible: nextVal }, 'تعذر تغيير ظهور المشروع')) {
       setProjects((prev) =>
         prev.map((p) => (p.id === project.id ? { ...p, is_visible: nextVal } : p))
       );
@@ -143,13 +164,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
   const handleToggleArchive = async (project: Project) => {
     const nextVal = !project.is_archived;
     const nextStatus: ProjectStatus = nextVal ? 'archived' : 'in_progress';
-    const res = await fetch(`/api/admin/projects/${project.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_archived: nextVal, status: nextStatus }),
-    });
-
-    if (res.ok) {
+    if (await patchProject(project.id, { is_archived: nextVal, status: nextStatus }, 'تعذر تغيير أرشفة المشروع')) {
       setProjects((prev) =>
         prev.map((p) => (p.id === project.id ? { ...p, is_archived: nextVal, status: nextStatus } : p))
       );
@@ -210,13 +225,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
 
   // Save Progress
   const handleSaveProgress = async (projectId: string) => {
-    const res = await fetch(`/api/admin/projects/${projectId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ progress: progressVal }),
-    });
-
-    if (res.ok) {
+    if (await patchProject(projectId, { progress: progressVal }, 'تعذر حفظ نسبة الإنجاز')) {
       setProjects((prev) =>
         prev.map((p) => (p.id === projectId ? { ...p, progress: progressVal } : p))
       );
@@ -227,13 +236,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
   // Toggle Show Progress Bar
   const handleToggleShowProgress = async (project: Project) => {
     const nextVal = project.show_progress === false ? true : false;
-    const res = await fetch(`/api/admin/projects/${project.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ show_progress: nextVal }),
-    });
-
-    if (res.ok) {
+    if (await patchProject(project.id, { show_progress: nextVal }, 'تعذر تغيير ظهور شريط الإنجاز')) {
       setProjects((prev) =>
         prev.map((p) => (p.id === project.id ? { ...p, show_progress: nextVal } : p))
       );
@@ -243,13 +246,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
   // Toggle Project Files Mode (Interactive / Showcase)
   const handleToggleAllowFeedback = async (project: Project) => {
     const nextVal = project.allow_feedback === false ? true : false;
-    const res = await fetch(`/api/admin/projects/${project.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ allow_feedback: nextVal }),
-    });
-
-    if (res.ok) {
+    if (await patchProject(project.id, { allow_feedback: nextVal }, 'تعذر تغيير وضع ملفات المشروع')) {
       setProjects((prev) =>
         prev.map((p) => (p.id === project.id ? { ...p, allow_feedback: nextVal } : p))
       );
@@ -364,7 +361,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
             <button
               onClick={() => setShowStatusBanner(false)}
               className="rounded-lg p-1 text-white/50 hover:text-white transition"
-              title="إغلاق"
+              title="إغلاق" aria-label="إغلاق"
             >
               ✕
             </button>
@@ -382,7 +379,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
             <button
               onClick={() => setShowStatusBanner(false)}
               className="rounded-lg p-1 text-white/50 hover:text-white transition"
-              title="إغلاق"
+              title="إغلاق" aria-label="إغلاق"
             >
               ✕
             </button>
@@ -409,7 +406,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
               <button
                 onClick={() => setDriveBanner(null)}
                 className="rounded-lg p-1 text-white/50 hover:text-white transition"
-                title="إغلاق"
+                title="إغلاق" aria-label="إغلاق"
               >
                 ✕
               </button>
@@ -436,10 +433,11 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
         {/* Action Banner (Delete / Operations Feedback) */}
         {actionBanner && (
           <div
-            className={`mb-6 flex items-center justify-between gap-3 rounded-2xl border p-4 text-xs font-semibold animate-fade-in ${
+            role={actionBanner.type === 'error' ? 'alert' : 'status'}
+            className={`fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-2xl border p-4 text-xs font-semibold shadow-2xl animate-fade-in ${
               actionBanner.type === 'success'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-red-500/30 bg-red-500/10 text-red-300'
+                ? 'border-emerald-500/40 bg-emerald-950 text-emerald-300'
+                : 'border-red-500/40 bg-red-950 text-red-300'
             }`}
           >
             <div className="flex items-center gap-2.5">
@@ -453,7 +451,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
             <button
               onClick={() => setActionBanner(null)}
               className="rounded-lg p-1 text-white/50 hover:text-white transition"
-              title="إغلاق"
+              title="إغلاق" aria-label="إغلاق"
             >
               ✕
             </button>
@@ -520,7 +518,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
 
             <Link
               href="/admin/projects/new"
-              className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-glow px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 transition"
+              className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-subtle px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/20 transition"
             >
               <PlusCircle className="h-4 w-4" />
               <span>+ مشروع جديد</span>
@@ -537,6 +535,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="البحث في المشاريع"
               placeholder="ابحث باسم المشروع أو كود المشروع (مثال: MDS-2026-001)..."
               className="w-full rounded-xl border border-white/10 bg-studio-card/90 pr-10 pl-9 py-2 text-xs text-white placeholder-studio-text-muted outline-none focus:border-studio-blue focus:ring-1 focus:ring-studio-blue transition"
             />
@@ -546,6 +545,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                 onClick={() => setSearchQuery('')}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-studio-text-muted hover:text-white p-0.5 rounded transition text-xs"
                 title="مسح البحث"
+                aria-label="مسح البحث"
               >
                 ✕
               </button>
@@ -553,7 +553,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
           </div>
 
           {/* Status Filters Bar */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 scrollbar-none">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
             <div className="flex items-center gap-1 shrink-0 text-xs font-semibold text-studio-text-secondary pl-1">
               <Filter className="h-3.5 w-3.5 text-studio-blue-glow" />
               <span>الحالة:</span>
@@ -633,6 +633,8 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                             : `/api/media/cover/${project.id}`)
                         }
                         alt={project.title}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover"
                       />
                     ) : (
@@ -660,6 +662,8 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                             : 'border-white/20 bg-black/60 text-white/60 hover:border-white/40 hover:text-white'
                         }`}
                         title={isSelected ? 'إلغاء تحديد المشروع' : 'تحديد المشروع'}
+                        aria-label={isSelected ? 'إلغاء تحديد المشروع' : 'تحديد المشروع'}
+                        aria-pressed={isSelected}
                       >
                         {isSelected ? (
                           <CheckSquare className="h-4 w-4" />
@@ -726,7 +730,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="text-base font-bold text-white line-clamp-1">{project.title}</h3>
                     <span className="rounded bg-white/5 px-2 py-0.5 text-xs text-studio-text-secondary whitespace-nowrap">
-                      {project.file_count ?? 0} ملف
+                      {formatArabicFileCount(project.file_count)}
                     </span>
                   </div>
 
@@ -790,14 +794,16 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                               max="100"
                               value={progressVal}
                               onChange={(e) => setProgressVal(Number(e.target.value))}
+                              aria-label="نسبة الإنجاز"
                               className="w-16 rounded border border-studio-blue bg-studio-card px-2 py-0.5 text-xs text-white text-center font-mono outline-none"
                               autoFocus
                             />
                             <button
                               type="button"
                               onClick={() => handleSaveProgress(project.id)}
-                              className="rounded bg-studio-blue p-1 text-white hover:bg-studio-blue-glow transition"
+                              className="rounded bg-studio-blue p-1 text-white hover:bg-studio-blue-subtle transition"
                               title="حفظ النسبة"
+                              aria-label="حفظ نسبة الإنجاز"
                             >
                               <Check className="h-3.5 w-3.5" />
                             </button>
@@ -875,7 +881,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setSharingProject(project)}
-                        className="flex items-center gap-1.5 rounded-xl bg-studio-surface/80 hover:bg-studio-blue/20 hover:text-studio-blue-glow border border-white/5 px-2.5 py-2 text-xs font-semibold text-studio-text transition"
+                        className="flex items-center gap-1.5 rounded-xl bg-studio-surface/80 hover:bg-studio-blue/20 hover:text-studio-blue-glow border border-white/5 px-2.5 py-2 text-xs font-semibold text-studio-text-secondary transition"
                         title="مشاركة رابط المشروع"
                       >
                         <Share2 className="h-3.5 w-3.5 text-studio-blue-glow" />
@@ -890,6 +896,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                         onClick={() => handleToggleArchive(project)}
                         className="rounded-lg p-2 text-studio-text-muted hover:bg-studio-surface hover:text-white transition"
                         title={project.is_archived ? 'استعادة المشروع' : 'أرشفة المشروع'}
+                        aria-label={project.is_archived ? 'استعادة المشروع' : 'أرشفة المشروع'}
                       >
                         {project.is_archived ? (
                           <ArchiveRestore className="h-4 w-4 text-amber-400" />
@@ -904,6 +911,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                         onClick={() => handlePromptDeleteSingle(project)}
                         className="rounded-lg p-2 text-studio-text-muted hover:bg-red-500/10 hover:text-red-400 transition"
                         title="حذف المشروع"
+                        aria-label="حذف المشروع"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -944,7 +952,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
             ) : !filterArchived ? (
               <Link
                 href="/admin/projects/new"
-                className="mt-4 flex items-center gap-2 rounded-xl bg-studio-blue px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/25 hover:bg-studio-blue-glow transition"
+                className="mt-4 flex items-center gap-2 rounded-xl bg-studio-blue px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-studio-blue/25 hover:bg-studio-blue-subtle transition"
               >
                 <PlusCircle className="h-4 w-4" />
                 <span>+ مشروع جديد</span>
@@ -956,7 +964,12 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
         {/* Modal: مشاركة المشروع مباشرة للعميل */}
         {sharingProject && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-fade-in">
-            <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-studio-surface p-6 shadow-2xl">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`مشاركة مشروع: ${sharingProject.title}`}
+              className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-white/10 bg-studio-surface p-6 shadow-2xl"
+            >
               <div className="flex items-start justify-between border-b border-white/10 pb-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -970,6 +983,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSharingProject(null)}
+                  aria-label="إغلاق نافذة المشاركة"
                   className="rounded-lg p-1.5 text-studio-text-muted hover:bg-white/5 hover:text-white transition"
                 >
                   ✕
@@ -994,7 +1008,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                         </p>
                         <Link
                           href="/admin/links"
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-studio-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-studio-blue-glow transition"
+                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-studio-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-studio-blue-subtle transition"
                         >
                           <Link2 className="h-3.5 w-3.5" />
                           <span>الانتقال لروابط العملاء</span>
@@ -1021,12 +1035,12 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                             <User className="h-4 w-4 text-studio-blue-glow" />
                             <span className="text-xs font-bold text-white">{link.viewer_name}</span>
                             {link.has_password === false ? (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-400">
+                              <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-400">
                                 <Globe className="h-2.5 w-2.5" />
-                                <span>رابط عام (بدون كلمة سر)</span>
+                                <span>رابط عام (بدون كلمة مرور)</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-blue-400">
+                              <span className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-blue-400">
                                 <Lock className="h-2.5 w-2.5" />
                                 <span>محمي</span>
                               </span>
@@ -1064,8 +1078,8 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                               onClick={() => handleCopyText(directUrl, `direct-${link.id}`)}
                               className={`shrink-0 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                                 isDirectCopied
-                                  ? 'bg-emerald-500 text-white'
-                                  : 'bg-studio-blue text-white hover:bg-studio-blue-glow'
+                                  ? 'bg-emerald-700 text-white'
+                                  : 'bg-studio-blue text-white hover:bg-studio-blue-subtle'
                               }`}
                             >
                               {isDirectCopied ? (
@@ -1120,7 +1134,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSharingProject(null)}
-                  className="rounded-xl bg-white/5 px-4 py-2 text-xs font-semibold text-studio-text hover:bg-white/10 transition"
+                  className="rounded-xl bg-white/5 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 transition"
                 >
                   إغلاق
                 </button>
@@ -1132,7 +1146,12 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
         {/* Modal: تأكيد حذف المشاريع (فردي أو جماعي) */}
         {deleteModalProjects && deleteModalProjects.length > 0 && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-fade-in">
-            <div className="w-full max-w-lg rounded-2xl border border-red-500/30 bg-studio-surface p-6 shadow-2xl space-y-5">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={deleteModalProjects.length === 1 ? 'تأكيد حذف المشروع' : 'تأكيد حذف المشاريع المحددة'}
+              className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-red-500/30 bg-studio-surface p-6 shadow-2xl space-y-5"
+            >
               <div className="flex items-start justify-between border-b border-white/10 pb-4">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10 border border-red-500/20 text-red-400">
@@ -1158,6 +1177,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({
                       setDeleteError(null);
                     }
                   }}
+                  aria-label="إغلاق نافذة تأكيد الحذف"
                   className="rounded-lg p-1.5 text-studio-text-muted hover:bg-white/5 hover:text-white transition disabled:opacity-50"
                 >
                   ✕

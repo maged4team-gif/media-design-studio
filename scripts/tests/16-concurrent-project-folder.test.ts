@@ -198,7 +198,7 @@ async function runConcurrencyTests() {
 
   // Simulate file uploaded to orphan project folder 'orphan-folder-abc'
   const orphanFolderId = 'orphan-folder-abc';
-  const stuckFileId = 'stuck-file-12345';
+  const stuckFileId = `stuck-file-12345-${Date.now()}`;
   let fileCurrentParents = [orphanFolderId];
   let moveCalledWith: any = null;
 
@@ -302,7 +302,7 @@ async function runConcurrencyTests() {
     // 4. Testing Strict Rejection of Unrelated External File
     // -------------------------------------------------------------
     console.log('\n>>> 4. Testing Strict Security Guard Against Unrelated Files...');
-    const maliciousFileId = 'malicious-file-999';
+    const maliciousFileId = `malicious-file-999-${Date.now()}`;
 
     // Override fetch to return an unrelated folder not associated with this project
     global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

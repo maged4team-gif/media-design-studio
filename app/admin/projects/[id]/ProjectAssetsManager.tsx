@@ -6,7 +6,9 @@ import { useSearchParams } from 'next/navigation';
 import { Project, Asset, ProjectStatus, PROJECT_STATUS_LABELS, PROJECT_STATUS_COLORS } from '@/lib/supabase/database.types';
 import { AdminNavbar } from '@/components/admin/AdminNavbar';
 import { MediaUploader } from '@/components/admin/MediaUploader';
-import { formatFileSize, formatSeconds, getAssetTypeLabel } from '@/lib/utils/formatters';
+import { ErrorBanner } from '@/components/shared/ErrorBanner';
+import { useEscapeKey } from '@/components/shared/useEscapeKey';
+import { formatArabicDate, formatArabicFileCount, formatFileSize, formatSeconds, getAssetTypeLabel } from '@/lib/utils/formatters';
 import {
   ArrowRight,
   Eye,
@@ -33,6 +35,9 @@ import {
   Image as ImageIcon,
   Tag,
 } from 'lucide-react';
+
+const NETWORK_ERROR = 'تعذر الاتصال بالخادم. يرجى المحاولة مجدداً.';
+const COVER_UPLOAD_ERROR = 'تعذر رفع صورة الغلاف إلى التخزين. ستُحفظ نسخة مضغوطة منها مع المشروع.';
 
 interface ProjectAssetsManagerProps {
   project: Project;
@@ -67,6 +72,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
   const [uploadingCover, setUploadingCover] = useState(false);
   const [savingProject, setSavingProject] = useState(false);
   const [projectSavedMsg, setProjectSavedMsg] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Helper to downscale and compress high-resolution wallpapers/photos on client
   const compressImageForCover = (file: File, maxWidth = 1600, quality = 0.82): Promise<{ file: File; dataUrl: string }> => {
@@ -143,12 +149,15 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
         body: formData,
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && (data.storagePath || data.url)) {
         setCoverUrl(data.storagePath || data.url);
+      } else {
+        setActionError(COVER_UPLOAD_ERROR);
       }
     } catch {
       // Non-fatal: the optimized compressed dataUrl is preserved
+      setActionError(COVER_UPLOAD_ERROR);
     } finally {
       setUploadingCover(false);
     }
@@ -162,6 +171,8 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
   const [selectedFeedbackAsset, setSelectedFeedbackAsset] = useState<Asset | null>(null);
   const [refreshingAssets, setRefreshingAssets] = useState(false);
   const searchParams = useSearchParams();
+
+  useEscapeKey(Boolean(selectedFeedbackAsset), () => setSelectedFeedbackAsset(null));
 
   // Auto-scroll and open feedback modal if URL has ?assetId=...&openFeedback=true
   useEffect(() => {
@@ -192,18 +203,19 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
     setRefreshingAssets(true);
     try {
       const res = await fetch(`/api/admin/projects/${project.id}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.assets) {
-          setAssets(data.assets);
-          if (selectedFeedbackAsset) {
-            const fresh = data.assets.find((a: Asset) => a.id === selectedFeedbackAsset.id);
-            if (fresh) setSelectedFeedbackAsset(fresh);
-          }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || 'تعذر تحديث قائمة الملفات');
+      } else if (data.assets) {
+        setAssets(data.assets);
+        if (selectedFeedbackAsset) {
+          const fresh = data.assets.find((a: Asset) => a.id === selectedFeedbackAsset.id);
+          if (fresh) setSelectedFeedbackAsset(fresh);
         }
       }
     } catch (err) {
       console.error('Refresh assets error:', err);
+      setActionError(NETWORK_ERROR);
     } finally {
       setRefreshingAssets(false);
     }
@@ -213,6 +225,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
   const handleSaveProjectDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProject(true);
+    setActionError(null);
     try {
       const res = await fetch(`/api/admin/projects/${project.id}`, {
         method: 'PATCH',
@@ -228,29 +241,43 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
         }),
       });
 
-      if (res.ok) {
-        const { project: updated } = await res.json();
-        setProject(updated);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.project) {
+        setProject(data.project);
         setProjectSavedMsg(true);
         setTimeout(() => setProjectSavedMsg(false), 2500);
+      } else {
+        setActionError(data.error || 'تعذر حفظ تعديلات المشروع');
       }
     } catch {
-      alert('فشل حفظ التعديلات');
+      setActionError(NETWORK_ERROR);
     } finally {
       setSavingProject(false);
     }
   };
 
+  // PATCH one asset; any failure is shown in the error banner and returns false
+  const patchAsset = async (assetId: string, patch: Record<string, unknown>, failureMessage: string): Promise<boolean> => {
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/admin/assets/${assetId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) return true;
+      const data = await res.json().catch(() => null);
+      setActionError(data?.error || failureMessage);
+    } catch {
+      setActionError(NETWORK_ERROR);
+    }
+    return false;
+  };
+
   // Toggle Asset Visibility
   const handleToggleAssetVisibility = async (asset: Asset) => {
     const nextVal = !asset.is_visible;
-    const res = await fetch(`/api/admin/assets/${asset.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_visible: nextVal }),
-    });
-
-    if (res.ok) {
+    if (await patchAsset(asset.id, { is_visible: nextVal }, 'تعذر تغيير ظهور الملف')) {
       setAssets((prev) =>
         prev.map((a) => (a.id === asset.id ? { ...a, is_visible: nextVal } : a))
       );
@@ -259,13 +286,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
 
   // Change Asset Version (V1, V2, V3, Final)
   const handleChangeVersion = async (asset: Asset, newVersion: string) => {
-    const res = await fetch(`/api/admin/assets/${asset.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: newVersion }),
-    });
-
-    if (res.ok) {
+    if (await patchAsset(asset.id, { version: newVersion }, 'تعذر تغيير نسخة الملف')) {
       setAssets((prev) =>
         prev.map((a) => (a.id === asset.id ? { ...a, version: newVersion } : a))
       );
@@ -276,13 +297,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
   const handleSaveAssetTitle = async (assetId: string) => {
     if (!editingAssetTitle.trim()) return;
 
-    const res = await fetch(`/api/admin/assets/${assetId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: editingAssetTitle.trim() }),
-    });
-
-    if (res.ok) {
+    if (await patchAsset(assetId, { title: editingAssetTitle.trim() }, 'تعذر إعادة تسمية الملف')) {
       setAssets((prev) =>
         prev.map((a) => (a.id === assetId ? { ...a, title: editingAssetTitle.trim() } : a))
       );
@@ -295,29 +310,47 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= assets.length) return;
 
+    const previousAssets = assets;
     const newAssets = [...assets];
     const temp = newAssets[index];
     newAssets[index] = newAssets[targetIndex];
     newAssets[targetIndex] = temp;
 
     setAssets(newAssets);
+    setActionError(null);
 
-    // Save order
+    // Save order; any failure puts the previous order back
     const orderedIds = newAssets.map((a) => a.id);
-    await fetch('/api/admin/assets', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderedIds }),
-    });
+    try {
+      const res = await fetch('/api/admin/assets', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderedIds }),
+      });
+      if (res.ok) return;
+      const data = await res.json().catch(() => null);
+      setActionError(data?.error || 'تعذر حفظ ترتيب الملفات');
+    } catch {
+      setActionError(NETWORK_ERROR);
+    }
+    setAssets(previousAssets);
   };
 
   // Delete Asset
   const handleDeleteAsset = async (assetId: string, assetTitle: string) => {
     if (!confirm(`هل أنت متأكد من حذف الملف "${assetTitle}"؟`)) return;
 
-    const res = await fetch(`/api/admin/assets/${assetId}`, { method: 'DELETE' });
-    if (res.ok) {
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/admin/assets/${assetId}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        setActionError(data.error || 'تعذر حذف الملف');
+        return;
+      }
       setAssets((prev) => prev.filter((a) => a.id !== assetId));
+    } catch {
+      setActionError(NETWORK_ERROR);
     }
   };
 
@@ -326,6 +359,8 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
       <AdminNavbar />
 
       <main className="mx-auto flex-1 w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        {actionError && <ErrorBanner message={actionError} onDismiss={() => setActionError(null)} />}
+
         {/* Navigation Breadcrumb */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -356,7 +391,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
 
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-studio-surface px-3 py-1 text-xs text-studio-gold border border-white/5 font-mono font-bold">
-              {assets.length} ملف
+              {formatArabicFileCount(assets.length)}
             </span>
           </div>
         </div>
@@ -367,8 +402,9 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               {/* Title */}
               <div>
-                <label className="block text-xs font-semibold text-white mb-1.5">اسم المشروع</label>
+                <label htmlFor="project-title" className="block text-xs font-semibold text-white mb-1.5">اسم المشروع</label>
                 <input
+                  id="project-title"
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -378,8 +414,9 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
 
               {/* Status */}
               <div>
-                <label className="block text-xs font-semibold text-white mb-1.5">حالة المشروع</label>
+                <label htmlFor="project-status" className="block text-xs font-semibold text-white mb-1.5">حالة المشروع</label>
                 <select
+                  id="project-status"
                   value={status}
                   onChange={(e) => setStatus(e.target.value as ProjectStatus)}
                   className="w-full rounded-xl border border-white/10 bg-studio-surface px-3 py-2 text-xs text-white outline-none focus:border-studio-blue cursor-pointer"
@@ -394,8 +431,9 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
 
               {/* Category */}
               <div>
-                <label className="block text-xs font-semibold text-white mb-1.5">التصنيف</label>
+                <label htmlFor="project-category" className="block text-xs font-semibold text-white mb-1.5">التصنيف</label>
                 <input
+                  id="project-category"
                   type="text"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
@@ -406,10 +444,11 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
               {/* Progress Slider */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-white">نسبة الإنجاز (0–100%)</label>
+                  <label htmlFor="project-progress" className="text-xs font-semibold text-white">نسبة الإنجاز (0–100%)</label>
                   <span className="text-xs font-mono font-bold text-studio-gold">{progress}%</span>
                 </div>
                 <input
+                  id="project-progress"
                   type="range"
                   min="0"
                   max="100"
@@ -427,34 +466,38 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
 
               {/* Cover URL */}
               <div>
-                <label className="block text-xs font-semibold text-white mb-1.5">صورة الغلاف</label>
+                <label htmlFor="project-cover-url" className="block text-xs font-semibold text-white mb-1.5">صورة الغلاف</label>
                 <div className="flex gap-2 items-center">
                   {coverUrl && (
                     <div className="relative h-9 w-14 rounded-lg overflow-hidden border border-white/10 shrink-0 bg-black group/cover">
                       <img
                         src={coverUrl}
                         alt="Cover"
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover"
                         onError={(e) => { e.currentTarget.style.display = 'none'; }}
                       />
                       <button
                         type="button"
                         onClick={() => setCoverUrl('')}
-                        className="absolute inset-0 bg-black/60 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center text-red-400 transition"
+                        className="absolute inset-0 bg-black/60 opacity-0 group-hover/cover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 flex items-center justify-center text-red-400 transition"
                         title="إزالة الغلاف"
+                        aria-label="إزالة الغلاف"
                       >
                         <X className="h-3 w-3" />
                       </button>
                     </div>
                   )}
                   <input
+                    id="project-cover-url"
                     type="text"
                     value={coverUrl}
                     onChange={(e) => setCoverUrl(e.target.value)}
                     placeholder="https://... أو رفع صورة"
                     className="flex-1 rounded-xl border border-white/10 bg-studio-surface px-3 py-2 text-xs text-white outline-none focus:border-studio-blue"
                   />
-                  <label className="flex items-center justify-center gap-1.5 cursor-pointer rounded-xl border border-white/10 bg-studio-surface px-3 py-2 text-xs font-semibold text-studio-text-secondary hover:bg-studio-card hover:text-white transition shrink-0">
+                  <label className="relative flex items-center justify-center gap-1.5 cursor-pointer rounded-xl border border-white/10 bg-studio-surface px-3 py-2 text-xs font-semibold text-studio-text-secondary hover:bg-studio-card hover:text-white focus-within:ring-2 focus-within:ring-studio-blue transition shrink-0">
                     <Upload className="h-3.5 w-3.5 text-studio-blue-glow" />
                     <span>{uploadingCover ? '...' : 'رفع'}</span>
                     <input
@@ -462,7 +505,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                       accept="image/*"
                       onChange={handleCoverUpload}
                       disabled={uploadingCover}
-                      className="hidden"
+                      className="sr-only"
                     />
                   </label>
                 </div>
@@ -471,13 +514,14 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
 
             {/* نمط التفاعل والملفات */}
             <div className="rounded-xl border border-white/10 bg-studio-surface/50 p-3">
-              <label className="block text-xs font-semibold text-white mb-2">
+              <p id="project-display-mode" className="block text-xs font-semibold text-white mb-2">
                 طريقة عرض ملفات المشروع للعميل
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              </p>
+              <div role="group" aria-labelledby="project-display-mode" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setAllowFeedback(true)}
+                  aria-pressed={allowFeedback}
                   className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-right transition ${
                     allowFeedback
                       ? 'border-studio-blue bg-studio-blue/15 text-white'
@@ -496,6 +540,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                 <button
                   type="button"
                   onClick={() => setAllowFeedback(false)}
+                  aria-pressed={!allowFeedback}
                   className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-right transition ${
                     !allowFeedback
                       ? 'border-amber-500 bg-amber-500/15 text-white'
@@ -516,8 +561,9 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
             {/* Description & Save Button */}
             <div className="flex flex-col sm:flex-row gap-4 items-end">
               <div className="flex-1 w-full">
-                <label className="block text-xs font-semibold text-white mb-1.5">الوصف المختصر</label>
+                <label htmlFor="project-description" className="block text-xs font-semibold text-white mb-1.5">الوصف المختصر</label>
                 <input
+                  id="project-description"
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -527,7 +573,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
               <button
                 type="submit"
                 disabled={savingProject}
-                className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-glow px-5 py-2 text-xs font-semibold text-white shadow-md shadow-studio-blue/20 transition disabled:opacity-50"
+                className="flex items-center gap-2 rounded-xl bg-studio-blue hover:bg-studio-blue-subtle px-5 py-2 text-xs font-semibold text-white shadow-md shadow-studio-blue/20 transition disabled:opacity-50"
               >
                 {savingProject ? (
                   <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -605,6 +651,8 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                           <img
                             src={thumbUrl}
                             alt={asset.title}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={() => setFailedThumbs((prev) => ({ ...prev, [asset.id]: true }))}
                             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -646,6 +694,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                               type="text"
                               value={editingAssetTitle}
                               onChange={(e) => setEditingAssetTitle(e.target.value)}
+                              aria-label="اسم الملف"
                               className="w-full max-w-sm rounded-lg border border-studio-blue bg-studio-surface px-2.5 py-1 text-xs text-white outline-none focus:ring-1 focus:ring-studio-blue"
                               autoFocus
                               onKeyDown={(e) => {
@@ -656,7 +705,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                             <button
                               type="button"
                               onClick={() => handleSaveAssetTitle(asset.id)}
-                              className="rounded-lg bg-studio-blue p-1.5 text-white hover:bg-studio-blue-glow transition"
+                              className="rounded-lg bg-studio-blue p-1.5 text-white hover:bg-studio-blue-subtle transition"
                               title="حفظ"
                             >
                               <Check className="h-3.5 w-3.5" />
@@ -681,8 +730,9 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                                 setEditingAssetId(asset.id);
                                 setEditingAssetTitle(asset.title);
                               }}
-                              className="opacity-0 group-hover/title:opacity-100 text-studio-text-muted hover:text-white p-1 transition"
+                              className="opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 text-studio-text-muted hover:text-white p-1 transition"
                               title="إعادة تسمية الملف"
+                              aria-label="إعادة تسمية الملف"
                             >
                               <Edit2 className="h-3 w-3" />
                             </button>
@@ -758,6 +808,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                         <select
                           value={asset.version || 'V1'}
                           onChange={(e) => handleChangeVersion(asset, e.target.value)}
+                          aria-label={`نسخة الملف ${asset.title}`}
                           className="rounded-xl border border-white/10 bg-studio-surface px-3 py-1.5 text-xs font-bold text-studio-gold outline-none hover:border-studio-gold/40 transition cursor-pointer"
                         >
                           <option value="V1">V1</option>
@@ -829,7 +880,12 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
         {/* Feedback & Comments Modal */}
         {selectedFeedbackAsset && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in">
-            <div className="glass-card relative w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-white/10 p-6 shadow-2xl overflow-hidden">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`ملاحظات واعتماد الملف: ${selectedFeedbackAsset.title}`}
+              className="relative w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-white/10 bg-studio-surface p-6 shadow-2xl overflow-hidden"
+            >
               {/* Modal Header */}
               <div className="flex items-center justify-between pb-4 border-b border-white/10">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -875,7 +931,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                                   • العميل: <span className="font-bold text-white">{app.viewer_name}</span>
                                   {app.updated_at && (
                                     <span className="text-white/60 mr-2">
-                                      (بتاريخ {new Date(app.updated_at).toLocaleDateString('ar-SA')} - {new Date(app.updated_at).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })})
+                                      (بتاريخ {formatArabicDate(app.updated_at)})
                                     </span>
                                   )}
                                 </div>
@@ -926,8 +982,7 @@ export const ProjectAssetsManager: React.FC<ProjectAssetsManagerProps> = ({
                               )}
                             </div>
                             <span className="text-[10px] text-studio-text-muted shrink-0">
-                              {new Date(comment.created_at).toLocaleDateString('ar-SA')}{' '}
-                              {new Date(comment.created_at).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })}
+                              {formatArabicDate(comment.created_at)}
                             </span>
                           </div>
                           <p className="text-xs text-studio-text-secondary whitespace-pre-wrap leading-relaxed bg-black/20 rounded-lg p-2.5 border border-white/5">

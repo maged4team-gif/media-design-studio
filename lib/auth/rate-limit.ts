@@ -61,6 +61,21 @@ export function checkRateLimit(
   };
 }
 
+/**
+ * Checks and records in one synchronous step, so parallel requests cannot all pass
+ * the check before any of them is counted. Call right before verifying a password
+ * and reset the key on success.
+ */
+export function consumeRateLimit(
+  identifier: string,
+  maxAttempts: number = 5,
+  windowMs: number = 15 * 60 * 1000
+): { allowed: boolean; remainingAttempts: number; retryAfterSeconds?: number } {
+  const result = checkRateLimit(identifier, maxAttempts, windowMs);
+  if (result.allowed) recordRateLimitAttempt(identifier);
+  return result;
+}
+
 export function recordRateLimitAttempt(identifier: string): void {
   const now = Date.now();
   const record = rateLimitMap.get(identifier) || { timestamps: [] };

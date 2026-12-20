@@ -52,7 +52,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error('Approval toggle error:', error);
     return NextResponse.json(
-      { error: error?.message || 'تعذر تعديل حالة الاعتماد على الخادم' },
+      { error: 'تعذر تعديل حالة الاعتماد. يرجى المحاولة مرة أخرى.' },
       { status: 500 }
     );
   }
